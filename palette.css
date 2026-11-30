@@ -1,0 +1,151 @@
+/* Click a color swatch in VS Code to edit it in Hex mode
+   Shades run from lightest (0) to darkest (1000)
+   Replace any var(...) with a hex color for an independent override */
+
+:root {
+  --system-accent1-0: #ffffff;
+  --system-accent1-10: #f8fdff;
+  --system-accent1-50: #dbf3ff;
+  --system-accent1-100: #b4e7ff;
+  --system-accent1-200: #7ec9eb;
+  --system-accent1-300: #5ea9ca;
+  --system-accent1-400: #3f8aaa;
+  --system-accent1-500: #1b6c8b;
+  --system-accent1-600: #004f69;
+  --system-accent1-700: #003345;
+  --system-accent1-800: #001924;
+  --system-accent1-900: #000407;
+  --system-accent1-1000: #000000;
+
+  --system-accent2-0: #ffffff;
+  --system-accent2-10: #f9fcff;
+  --system-accent2-50: #e2f0ff;
+  --system-accent2-100: #cfe0f2;
+  --system-accent2-200: #afc0d1;
+  --system-accent2-300: #90a0b1;
+  --system-accent2-400: #738292;
+  --system-accent2-500: #566575;
+  --system-accent2-600: #3b4958;
+  --system-accent2-700: #222f3d;
+  --system-accent2-800: #0b1723;
+  --system-accent2-900: #00030b;
+  --system-accent2-1000: #000000;
+
+  --system-accent3-0: #ffffff;
+  --system-accent3-10: #f2fffd;
+  --system-accent3-50: #b6fff8;
+  --system-accent3-100: #91f2ea;
+  --system-accent3-200: #70d1c9;
+  --system-accent3-300: #4eb1aa;
+  --system-accent3-400: #28928b;
+  --system-accent3-500: #00736d;
+  --system-accent3-600: #00534f;
+  --system-accent3-700: #003633;
+  --system-accent3-800: #001b19;
+  --system-accent3-900: #000404;
+  --system-accent3-1000: #000000;
+
+  --system-neutral1-0: #ffffff;
+  --system-neutral1-10: #f8fdff;
+  --system-neutral1-50: #e5f1f6;
+  --system-neutral1-100: #d5e0e6;
+  --system-neutral1-200: #b4c0c5;
+  --system-neutral1-300: #95a0a6;
+  --system-neutral1-400: #788287;
+  --system-neutral1-500: #5b656a;
+  --system-neutral1-600: #40494e;
+  --system-neutral1-700: #262f34;
+  --system-neutral1-800: #0f171b;
+  --system-neutral1-900: #010406;
+  --system-neutral1-1000: #000000;
+
+  --system-neutral2-0: #ffffff;
+  --system-neutral2-10: #f8fdff;
+  --system-neutral2-50: #def2fd;
+  --system-neutral2-100: #cde2ec;
+  --system-neutral2-200: #adc1cb;
+  --system-neutral2-300: #8fa2ab;
+  --system-neutral2-400: #71848d;
+  --system-neutral2-500: #54666f;
+  --system-neutral2-600: #394b53;
+  --system-neutral2-700: #203038;
+  --system-neutral2-800: #08181f;
+  --system-neutral2-900: #000407;
+  --system-neutral2-1000: #000000;
+
+  /* Light mode colors */
+  --system-primary-light: var(--system-accent1-600);
+  --system-on-primary-light: var(--system-accent1-0);
+  --system-primary-container-light: var(--system-accent1-100);
+  --system-on-primary-container-light: var(--system-accent1-900);
+  --system-palette-key-color-primary-light: var(--system-accent1-500);
+  --system-secondary-light: var(--system-accent2-600);
+  --system-on-secondary-light: var(--system-accent2-0);
+  --system-secondary-container-light: var(--system-accent2-100);
+  --system-on-secondary-container-light: var(--system-accent2-900);
+  --system-palette-key-color-secondary-light: var(--system-accent2-500);
+  --system-tertiary-light: var(--system-accent3-600);
+  --system-on-tertiary-light: var(--system-accent3-0);
+  --system-tertiary-container-light: var(--system-accent3-100);
+  --system-on-tertiary-container-light: var(--system-accent3-900);
+  --system-palette-key-color-tertiary-light: var(--system-accent3-500);
+  --system-background-light: var(--system-neutral1-10);
+  --system-on-background-light: var(--system-neutral1-900);
+  --system-surface-light: var(--system-neutral1-10);
+  --system-on-surface-light: var(--system-neutral1-900);
+  --system-surface-container-lowest-light: var(--system-neutral1-0);
+  --system-surface-container-low-light: var(--system-neutral1-10);
+  --system-surface-container-light: var(--system-neutral1-50);
+  --system-surface-container-high-light: var(--system-neutral2-50);
+  --system-surface-container-highest-light: var(--system-neutral1-100);
+  --system-surface-bright-light: var(--system-neutral1-10);
+  --system-surface-dim-light: var(--system-neutral1-200);
+  --system-surface-variant-light: var(--system-neutral2-100);
+  --system-on-surface-variant-light: var(--system-neutral2-700);
+  --system-outline-light: var(--system-neutral2-500);
+  --system-outline-variant-light: var(--system-neutral2-200);
+  --system-inverse-primary-light: var(--system-accent1-200);
+  --system-inverse-surface-light: var(--system-neutral1-800);
+  --system-inverse-on-surface-light: var(--system-neutral1-50);
+  --system-surface-tint-light: var(--system-accent1-600);
+  --system-control-activated-light: var(--system-accent1-100);
+  --system-control-normal-light: var(--system-neutral2-700);
+
+  /* Dark mode colors */
+  --system-primary-dark: var(--system-accent1-200);
+  --system-on-primary-dark: var(--system-accent1-800);
+  --system-primary-container-dark: var(--system-accent1-700);
+  --system-on-primary-container-dark: var(--system-accent1-100);
+  --system-palette-key-color-primary-dark: var(--system-accent1-500);
+  --system-secondary-dark: var(--system-accent2-200);
+  --system-on-secondary-dark: var(--system-accent2-800);
+  --system-secondary-container-dark: var(--system-accent2-700);
+  --system-on-secondary-container-dark: var(--system-accent2-100);
+  --system-palette-key-color-secondary-dark: var(--system-accent2-500);
+  --system-tertiary-dark: var(--system-accent3-200);
+  --system-on-tertiary-dark: var(--system-accent3-800);
+  --system-tertiary-container-dark: var(--system-accent3-700);
+  --system-on-tertiary-container-dark: var(--system-accent3-100);
+  --system-palette-key-color-tertiary-dark: var(--system-accent3-500);
+  --system-background-dark: var(--system-neutral1-900);
+  --system-on-background-dark: var(--system-neutral1-100);
+  --system-surface-dark: var(--system-neutral1-900);
+  --system-on-surface-dark: var(--system-neutral1-100);
+  --system-surface-container-lowest-dark: var(--system-neutral1-1000);
+  --system-surface-container-low-dark: var(--system-neutral1-900);
+  --system-surface-container-dark: var(--system-neutral1-800);
+  --system-surface-container-high-dark: var(--system-neutral2-800);
+  --system-surface-container-highest-dark: var(--system-neutral1-700);
+  --system-surface-bright-dark: var(--system-neutral1-700);
+  --system-surface-dim-dark: var(--system-neutral1-900);
+  --system-surface-variant-dark: var(--system-neutral2-700);
+  --system-on-surface-variant-dark: var(--system-neutral2-200);
+  --system-outline-dark: var(--system-neutral2-400);
+  --system-outline-variant-dark: var(--system-neutral2-700);
+  --system-inverse-primary-dark: var(--system-accent1-600);
+  --system-inverse-surface-dark: var(--system-neutral1-100);
+  --system-inverse-on-surface-dark: var(--system-neutral1-800);
+  --system-surface-tint-dark: var(--system-accent1-200);
+  --system-control-activated-dark: var(--system-accent1-700);
+  --system-control-normal-dark: var(--system-neutral2-200);
+}
