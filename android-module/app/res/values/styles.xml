@@ -1,0 +1,9 @@
+<resources>
+    <style name="PaletteTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">@android:color/system_primary_light</item>
+        <item name="android:windowBackground">@android:color/system_surface_light</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>
