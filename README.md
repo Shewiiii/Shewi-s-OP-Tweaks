@@ -16,7 +16,7 @@ A couple of hacks for ColorOS 17 I use. Tested on OnePlus 15 build `CPH2747_17.0
 
 ## Features
 
-- **Custom Material You**: follow the wallpaper's color palette (default behavior), pin the current palette seed (particularly useful if you use animated wallpapers and Material You is broken), use a custom palette from an image, or manually edit colors.
+- **Custom Material You**: follow the wallpaper's color palette (native behavior), pin the current palette seed (particularly useful if you use animated wallpapers and Material You is broken), use a custom palette from an image, or manually edit colors.
 
 - **Pill Killer**: get rid of that stupid pill on the lock screen, and restore the default swipe down to reveal notification content behavior.
 
@@ -26,4 +26,4 @@ A couple of hacks for ColorOS 17 I use. Tested on OnePlus 15 build `CPH2747_17.0
 
 ## Build
 
-Run `python build.py` from this folder with JDK 17+, Android SDK Platform 35, and Android Build Tools 36.0.0. The output is `dist/ShewisOPTweaks.apk`. Keep `CustomMaterialYou/.build/editor-signing.p12` to sign future updates.
+Run `python build.py` from this folder with JDK 17+, Android SDK Platform 35, and Android Build Tools 36.0.0. The output is `dist/ShewisOPTweaks.apk`. Keep `.build/editor-signing.p12` to sign future updates.

@@ -1,0 +1,842 @@
+package dev.shewisoptweaks;
+
+import android.app.Activity;
+import android.app.Dialog;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.res.Configuration;
+import android.content.res.ColorStateList;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.ColorSpace;
+import android.graphics.ImageDecoder;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.net.Uri;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.text.Editable;
+import android.text.InputFilter;
+import android.text.TextWatcher;
+import android.util.Log;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Switch;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+import dev.shewisoptweaks.pillkiller.LockScreenSettings;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+public final class MainActivity extends Activity {
+    private static final int PICK_IMAGE = 1;
+    private static final int SAMPLE_SIZE = 320;
+    private static final int SECTION_TITLE_BOTTOM_DP = 16;
+    private static final String EDITOR_COLORS = "editorColors";
+    private static final String[] LABELS = { "Primary", "Secondary", "Tertiary" };
+
+    private final EditText[] fields = new EditText[LABELS.length];
+    private final View[] swatches = new View[LABELS.length];
+    private final List<Button> actions = new ArrayList<>();
+    private final List<SystemUiSwitch> systemUiSwitches = new ArrayList<>();
+    private final Map<SystemUiSettings.Mod, Boolean> systemUiSupported = new EnumMap<>(SystemUiSettings.Mod.class);
+    private SharedPreferences drafts;
+    private ScrollView scroll;
+    private LinearLayout content;
+    private TextView status;
+    private Switch syncIcons;
+    private Switch disableDiscover;
+    private Switch enableShelf;
+    private boolean shelfUpdating;
+    private boolean editorDirty;
+    private boolean paletteApplying;
+    private boolean busy;
+    private boolean paletteAppearanceChanged;
+    private LinearLayout colorRows;
+    private int surface;
+    private int container;
+    private int fieldBackground;
+    private int foreground;
+    private int supporting;
+    private int outline;
+    private int primary;
+    private int onPrimary;
+
+    @Override
+    public void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        drafts = getSharedPreferences("palette", MODE_PRIVATE);
+
+        scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setOnApplyWindowInsetsListener((view, insets) -> {
+            var bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            var keyboard = insets.getInsets(WindowInsets.Type.ime());
+            view.setPadding(bars.left, bars.top, bars.right, Math.max(bars.bottom, keyboard.bottom));
+            return insets;
+        });
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+
+        setContentView(scroll);
+        String[] savedColors = saved == null ? null : saved.getStringArray(EDITOR_COLORS);
+        renderContent(savedColors);
+        checkSystemUiSupport();
+        showCurrentMode();
+        importPreviousPalette();
+    }
+
+    private void renderContent(String[] savedColors) {
+        boolean dark = (getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        surface = systemRole("surface", dark);
+        container = systemRole("surface_container_low", dark);
+        fieldBackground = systemRole("surface_container_high", dark);
+        foreground = systemRole("on_surface", dark);
+        supporting = systemRole("on_surface_variant", dark);
+        outline = systemRole("outline_variant", dark);
+        primary = systemRole("primary", dark);
+        onPrimary = systemRole("on_primary", dark);
+
+        actions.clear();
+        systemUiSwitches.clear();
+        scroll.setBackgroundColor(surface);
+        scroll.removeAllViews();
+        var center = new FrameLayout(this);
+        content = column();
+        content.setPadding(dp(20), dp(20), dp(20), dp(24));
+        content.setFocusableInTouchMode(true);
+        int width = Math.min(dp(560), getResources().getDisplayMetrics().widthPixels);
+        center.addView(content, new FrameLayout.LayoutParams(width, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+        scroll.addView(center);
+
+        var title = text(getApplicationInfo().loadLabel(getPackageManager()).toString(), 30, foreground);
+        title.setAccessibilityHeading(true);
+        title.setPadding(0, dp(4), 0, dp(20));
+        content.addView(title);
+
+        heading("Custom Material You");
+        var wallpaper = new LinearLayout(this);
+        content.addView(wallpaper);
+        addButton(wallpaper, button("Automatic (native)", () -> changeMode("automatic"), false), false);
+        addButton(wallpaper, button("Pin current", () -> changeMode("pin"), false), true);
+
+        heading("Custom palette");
+        colorRows = column();
+        colorRows.setBackground(shape(container, 22));
+        colorRows.setPadding(dp(12), dp(6), dp(12), dp(6));
+        content.addView(colorRows);
+        for (int i = 0; i < fields.length; i++) {
+            addColorField(i, savedColors == null ? PaletteColors.hex(systemAccent(i)) : savedColors[i]);
+        }
+        editorDirty = savedColors != null;
+
+        var applyLayout = new LinearLayout.LayoutParams(-1, -2);
+        applyLayout.topMargin = dp(12);
+        content.addView(button("Select image", this::openImagePicker, false), applyLayout);
+
+        if (ColorOsAccent.supportedPhone()) {
+            syncIcons = new Switch(this);
+            syncIcons.setText("Match ColorOS Settings icons");
+            syncIcons.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            syncIcons.setTextColor(foreground);
+            syncIcons.setMinHeight(dp(52));
+            syncIcons.setPadding(dp(4), 0, dp(4), 0);
+            syncIcons.setChecked(drafts.getBoolean("syncIcons", false));
+            syncIcons.setOnCheckedChangeListener(
+                    (view, checked) -> drafts.edit().putBoolean("syncIcons", checked).apply());
+            content.addView(syncIcons);
+        }
+
+        var filledLayout = new LinearLayout.LayoutParams(-1, -2);
+        filledLayout.topMargin = dp(8);
+        content.addView(button("Apply custom palette", this::applyCustom, true), filledLayout);
+
+        status = text("", 14, supporting);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        status.setPadding(dp(2), dp(12), 0, 0);
+        content.addView(status);
+        addLockScreenSection();
+        addShelfSection();
+        addActiveAppsSection();
+        showShelfMode(ShelfSettings.currentMode(getContentResolver()));
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        paletteAppearanceChanged = true;
+        if (!busy) {
+            refreshPaletteAppearance();
+        }
+    }
+
+    private void refreshPaletteAppearance() {
+        paletteAppearanceChanged = false;
+        int scrollY = scroll.getScrollY();
+        String previousStatus = status.getText().toString();
+        renderContent(editorDirty ? editorColors() : null);
+        setStatus(previousStatus);
+        if (scrollY > 0) {
+            content.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                @Override
+                public void onLayoutChange(View view, int left, int top, int right, int bottom,
+                        int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                    view.removeOnLayoutChangeListener(this);
+                    scroll.post(() -> scroll.scrollTo(0, scrollY));
+                }
+            });
+        }
+    }
+
+    private void addLockScreenSection() {
+        var card = settingsCard("Pill Killer");
+        addSystemUiSwitch(card, "Swipe down to expand notifications", LockScreenSettings.KEY,
+                "Enable this app for System UI in Vector and restart once.",
+                SystemUiSettings.Mod.PILL_KILLER);
+    }
+
+    private void addActiveAppsSection() {
+        var card = settingsCard("Active Apps Mod");
+        addSystemUiSwitch(card, "Show Active Apps in split Quick Settings", SystemUiSettings.ACTIVE_APPS_KEY,
+                "Tap the grid icon beside Edit in split Quick Settings. Uses the System UI scope in Vector.",
+                SystemUiSettings.Mod.ACTIVE_APPS);
+    }
+
+    private void addShelfSection() {
+        var card = settingsCard("Shelf Mod");
+        disableDiscover = settingsSwitch("Disable Google Discover");
+        enableShelf = settingsSwitch("Use OnePlus Shelf");
+        card.addView(disableDiscover);
+        card.addView(enableShelf);
+        card.addView(
+                text("Disable Google Discover to use Shelf. Turning Shelf off restores Discover.", 14, supporting));
+
+        disableDiscover.setOnClickListener(view -> updateShelfMode(disableDiscover.isChecked()
+                ? ShelfSettings.Mode.DISABLED
+                : ShelfSettings.Mode.DISCOVER));
+        enableShelf.setOnClickListener(view -> updateShelfMode(enableShelf.isChecked()
+                ? ShelfSettings.Mode.SHELF
+                : ShelfSettings.Mode.DISCOVER));
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (!editorDirty && !paletteApplying) {
+            var active = new String[fields.length];
+            for (int i = 0; i < active.length; i++) {
+                active[i] = PaletteColors.hex(systemAccent(i));
+            }
+            showEditorColors(active);
+        }
+        if (!shelfUpdating) {
+            showShelfMode(ShelfSettings.currentMode(getContentResolver()));
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (editorDirty && !paletteApplying) {
+            outState.putStringArray(EDITOR_COLORS, editorColors());
+        }
+    }
+
+    private String[] editorColors() {
+        var colors = new String[fields.length];
+        for (int i = 0; i < colors.length; i++) {
+            colors[i] = fields[i].getText().toString();
+        }
+        return colors;
+    }
+
+    private void updateShelfMode(ShelfSettings.Mode mode) {
+        shelfUpdating = true;
+        showShelfMode(mode);
+        new Thread(() -> {
+            String error = null;
+            try {
+                ShelfSettings.apply(getContentResolver(), mode);
+            } catch (Exception failure) {
+                error = message(failure);
+            }
+
+            var actual = ShelfSettings.currentMode(getContentResolver());
+            String result = error;
+            runOnUiThread(() -> {
+                if (!isDestroyed()) {
+                    shelfUpdating = false;
+                    showShelfMode(actual);
+                }
+                if (result != null) {
+                    Toast.makeText(getApplicationContext(), result, Toast.LENGTH_LONG).show();
+                }
+            });
+        }, "shelf-setting").start();
+    }
+
+    private void showShelfMode(ShelfSettings.Mode mode) {
+        boolean discoverDisabled = mode != ShelfSettings.Mode.DISCOVER;
+        disableDiscover.setChecked(discoverDisabled);
+        disableDiscover.setEnabled(!shelfUpdating);
+        enableShelf.setChecked(mode == ShelfSettings.Mode.SHELF);
+        enableShelf.setEnabled(!shelfUpdating && discoverDisabled);
+        enableShelf.setAlpha(discoverDisabled ? 1f : 0.45f);
+    }
+
+    private LinearLayout settingsCard(String title) {
+        heading(title);
+        var card = column();
+        card.setBackground(shape(container, 22));
+        card.setPadding(dp(12), dp(4), dp(12), dp(12));
+        content.addView(card);
+        return card;
+    }
+
+    private Switch settingsSwitch(String label) {
+        var toggle = new Switch(this);
+        toggle.setText(label);
+        toggle.setTextColor(foreground);
+        toggle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        toggle.setMinHeight(dp(52));
+        return toggle;
+    }
+
+    private record SystemUiSwitch(Switch toggle, TextView description, String key, String help,
+            SystemUiSettings.Mod mod) {
+    }
+
+    private void addSystemUiSwitch(LinearLayout card, String label, String key, String help,
+            SystemUiSettings.Mod mod) {
+        var toggle = settingsSwitch(label);
+        var description = text("", 14, supporting);
+        var binding = new SystemUiSwitch(toggle, description, key, help, mod);
+        systemUiSwitches.add(binding);
+        refreshSystemUiSwitch(binding);
+
+        toggle.setOnClickListener(view -> updateSystemUiSwitch(toggle, key));
+        card.addView(toggle);
+        card.addView(description);
+    }
+
+    private void checkSystemUiSupport() {
+        if (systemUiSupported.containsKey(SystemUiSettings.Mod.PILL_KILLER)
+                && systemUiSupported.containsKey(SystemUiSettings.Mod.ACTIVE_APPS)) {
+            return;
+        }
+
+        new Thread(() -> {
+            boolean pillSupported = SystemUiSettings.supportsMod(
+                    this, SystemUiSettings.Mod.PILL_KILLER);
+            boolean activeAppsSupported = SystemUiSettings.supportsMod(
+                    this, SystemUiSettings.Mod.ACTIVE_APPS);
+            runOnUiThread(() -> {
+                if (!isDestroyed()) {
+                    systemUiSupported.put(SystemUiSettings.Mod.PILL_KILLER, pillSupported);
+                    systemUiSupported.put(SystemUiSettings.Mod.ACTIVE_APPS, activeAppsSupported);
+                    Log.i("ShewiCompat", "Pill Killer=" + pillSupported
+                            + ", Active Apps=" + activeAppsSupported);
+                    systemUiSwitches.forEach(this::refreshSystemUiSwitch);
+                }
+            });
+        }, "system-ui-compatibility").start();
+    }
+
+    private void refreshSystemUiSwitch(SystemUiSwitch binding) {
+        Boolean result = systemUiSupported.get(binding.mod());
+        boolean supported = Boolean.TRUE.equals(result);
+        binding.toggle().setChecked(supported && SystemUiSettings.isEnabled(this, binding.key()));
+        binding.toggle().setEnabled(supported);
+        binding.description().setText(result == null
+                ? "Checking System UI compatibility…"
+                : supported ? binding.help() : "This tweak requires a compatible System UI build.");
+    }
+
+    private void updateSystemUiSwitch(Switch toggle, String key) {
+        boolean enabled = toggle.isChecked();
+        toggle.setEnabled(false);
+        new Thread(() -> {
+            String error = null;
+            try {
+                RootPalette.runCommand("/system/bin/settings put global " + key
+                        + (enabled ? " 1" : " 0"));
+                if (SystemUiSettings.isEnabled(this, key) != enabled) {
+                    error = "Could not save this System UI setting.";
+                }
+            } catch (Exception failure) {
+                error = message(failure);
+            }
+
+            String result = error;
+            runOnUiThread(() -> {
+                if (!isDestroyed()) {
+                    toggle.setChecked(SystemUiSettings.isEnabled(this, key));
+                    toggle.setEnabled(true);
+                }
+                if (result != null) {
+                    Toast.makeText(getApplicationContext(), result, Toast.LENGTH_LONG).show();
+                }
+            });
+        }, "system-ui-setting").start();
+    }
+
+    private int systemRole(String role, boolean dark) {
+        String name = "system_" + role + (dark ? "_dark" : "_light");
+        return getColor(getResources().getIdentifier(name, "color", "android"));
+    }
+
+    private TextView text(String value, int size, int color) {
+        var view = new TextView(this);
+        view.setText(value);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, size);
+        view.setTextColor(color);
+        return view;
+    }
+
+    private void heading(String title) {
+        var heading = text(title, 14, primary);
+        heading.setTypeface(android.graphics.Typeface.create("sans-serif-medium", 0));
+        heading.setAccessibilityHeading(true);
+        heading.setPadding(dp(2), dp(14), 0, dp(SECTION_TITLE_BOTTOM_DP));
+        content.addView(heading);
+    }
+
+    private void importPreviousPalette() {
+        if (drafts.getBoolean("importedPreviousPalette", false)) {
+            return;
+        }
+
+        try {
+            getPackageManager().getPackageInfo(
+                    PaletteCommand.PREVIOUS_PACKAGE, PackageManager.PackageInfoFlags.of(0));
+        } catch (PackageManager.NameNotFoundException noPreviousInstall) {
+            return;
+        }
+
+        setBusy(true, "Importing palette settings…");
+        new Thread(() -> {
+            try {
+                var previous = new JSONObject(RootPalette.run(this, "import"));
+                runOnUiThread(() -> applyImportedPreferences(previous));
+            } catch (Exception failure) {
+                runOnUiThread(() -> setBusy(false, "Palette import failed. " + message(failure)));
+            }
+        }, "palette-import").start();
+    }
+
+    private void applyImportedPreferences(JSONObject previous) {
+        if (isDestroyed()) {
+            return;
+        }
+
+        var saved = drafts.edit().putBoolean("importedPreviousPalette", true);
+        if (previous.has("syncIcons")) {
+            boolean checked = previous.optBoolean("syncIcons");
+            saved.putBoolean("syncIcons", checked);
+            if (syncIcons != null) {
+                syncIcons.setChecked(checked);
+            }
+        }
+        saved.apply();
+        setBusy(false, "Palette settings imported");
+    }
+
+    private void addColorField(int index, String initial) {
+        var row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(58));
+
+        var label = text(LABELS[index], 16, foreground);
+        row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+
+        EditText field = hexField();
+        field.setId(View.generateViewId());
+        label.setLabelFor(field.getId());
+        row.addView(field, new LinearLayout.LayoutParams(dp(112), dp(48)));
+        fields[index] = field;
+
+        var swatch = new View(this);
+        swatch.setContentDescription("Pick " + LABELS[index].toLowerCase(java.util.Locale.ROOT) + " color");
+        swatch.setFocusable(true);
+        swatch.setOnClickListener(view -> pickColor(index));
+        var swatchLayout = new LinearLayout.LayoutParams(dp(48), dp(48));
+        swatchLayout.setMarginStart(dp(10));
+        row.addView(swatch, swatchLayout);
+        swatches[index] = swatch;
+
+        onEdit(field, value -> {
+            editorDirty = true;
+            try {
+                int color = PaletteColors.parse(value);
+                setSwatch(swatch, color);
+            } catch (IllegalArgumentException incomplete) {
+                setSwatch(swatch, Color.TRANSPARENT);
+            }
+        });
+
+        field.setText(initial);
+        colorRows.addView(row);
+    }
+
+    private int systemAccent(int index) {
+        String name = PaletteCommand.EDITOR_ACCENTS.get(index);
+        int resource = getResources().getIdentifier(name, "color", "android");
+        return resource == 0 ? PaletteColors.DEFAULTS[index] : getColor(resource);
+    }
+
+    private void pickColor(int index) {
+        int initial;
+        try {
+            initial = PaletteColors.parse(fields[index].getText().toString());
+        } catch (IllegalArgumentException incomplete) {
+            initial = systemAccent(index);
+        }
+
+        var dialog = new Dialog(this);
+        var scroll = new ScrollView(this);
+        var editor = column();
+        editor.setPadding(dp(20), dp(20), dp(20), dp(16));
+        editor.setFocusableInTouchMode(true);
+        scroll.addView(editor);
+        dialog.setContentView(scroll);
+
+        var title = text(LABELS[index] + " color", 22, foreground);
+        title.setAccessibilityHeading(true);
+        editor.addView(title);
+
+        var sample = new LinearLayout(this);
+        sample.setGravity(Gravity.CENTER_VERTICAL);
+        var sampleLayout = new LinearLayout.LayoutParams(-1, -2);
+        sampleLayout.topMargin = dp(12);
+        editor.addView(sample, sampleLayout);
+
+        var preview = new View(this);
+        sample.addView(preview, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        var hex = hexField();
+        hex.setContentDescription("Hex color");
+        var hexLayout = new LinearLayout.LayoutParams(0, dp(48), 1);
+        hexLayout.setMarginStart(dp(12));
+        sample.addView(hex, hexLayout);
+        hex.setText(PaletteColors.hex(initial));
+        setSwatch(preview, initial);
+
+        boolean[] updating = { false };
+        var picker = new ColorPickerView(this, initial, color -> {
+            updating[0] = true;
+            setSwatch(preview, color);
+            hex.setText(PaletteColors.hex(color));
+            updating[0] = false;
+        });
+        var pickerLayout = new LinearLayout.LayoutParams(-1, dp(200));
+        pickerLayout.topMargin = dp(10);
+        editor.addView(picker, pickerLayout);
+
+        onEdit(hex, value -> {
+            if (updating[0]) {
+                return;
+            }
+            try {
+                int color = PaletteColors.parse(value);
+                picker.setColor(color);
+                setSwatch(preview, color);
+            } catch (IllegalArgumentException incomplete) {
+                setSwatch(preview, Color.TRANSPARENT);
+            }
+        });
+
+        var buttons = new LinearLayout(this);
+        editor.addView(buttons);
+        addButton(buttons, styledButton("Cancel", dialog::dismiss, false), false);
+        addButton(buttons, styledButton("Use color", () -> {
+            try {
+                fields[index].setText(PaletteColors.hex(PaletteColors.parse(hex.getText().toString())));
+                dialog.dismiss();
+            } catch (IllegalArgumentException error) {
+                hex.setError(error.getMessage());
+            }
+        }, true), true);
+
+        dialog.show();
+        var window = dialog.getWindow();
+        window.setBackgroundDrawable(shape(container, 28));
+        window.setLayout(Math.min(dp(420), getResources().getDisplayMetrics().widthPixels - dp(32)), -2);
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+                | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        editor.requestFocus();
+    }
+
+    private EditText hexField() {
+        var field = new EditText(this);
+        field.setSingleLine(true);
+        field.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        field.setTextColor(foreground);
+        field.setHintTextColor(supporting);
+        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        field.setTypeface(android.graphics.Typeface.MONOSPACE);
+        field.setFilters(new InputFilter[] { new InputFilter.LengthFilter(7) });
+        field.setHint("#RRGGBB");
+        field.setPadding(dp(10), 0, dp(10), 0);
+        field.setBackground(shape(fieldBackground, 12));
+        return field;
+    }
+
+    private static void onEdit(EditText field, java.util.function.Consumer<String> edit) {
+        field.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence value, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence value, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable value) {
+                edit.accept(value.toString());
+            }
+        });
+    }
+
+    private void setSwatch(View view, int color) {
+        var background = shape(color, 14);
+        background.setStroke(dp(1), outline);
+        view.setBackground(background);
+    }
+
+    private void openImagePicker() {
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("image/*");
+        try {
+            startActivityForResult(picker, PICK_IMAGE);
+        } catch (android.content.ActivityNotFoundException missingProvider) {
+            setStatus("The Android file picker is unavailable.");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent result) {
+        super.onActivityResult(requestCode, resultCode, result);
+        if (requestCode != PICK_IMAGE || resultCode != RESULT_OK || result == null || result.getData() == null) {
+            return;
+        }
+
+        Uri uri = result.getData();
+        setBusy(true, "Reading image…");
+        new Thread(() -> {
+            try {
+                int[] colors = extract(uri);
+                runOnUiThread(() -> {
+                    if (isDestroyed()) {
+                        return;
+                    }
+                    for (int i = 0; i < fields.length; i++) {
+                        fields[i].setText(PaletteColors.hex(colors[i]));
+                    }
+                    setBusy(false, "Palette filled from image");
+                });
+            } catch (IOException | RuntimeException error) {
+                runOnUiThread(() -> setBusy(false, "Could not read the image. " + message(error)));
+            }
+        }, "palette-image").start();
+    }
+
+    private int[] extract(Uri uri) throws IOException {
+        var source = ImageDecoder.createSource(getContentResolver(), uri);
+        Bitmap bitmap = ImageDecoder.decodeBitmap(source, (decoder, info, ignored) -> {
+            int width = info.getSize().getWidth();
+            int height = info.getSize().getHeight();
+            double scale = Math.min(1, (double) SAMPLE_SIZE / Math.max(width, height));
+            decoder.setTargetSize(Math.max(1, (int) Math.round(width * scale)),
+                    Math.max(1, (int) Math.round(height * scale)));
+            decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+            decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB));
+        });
+
+        try {
+            int[] pixels = new int[bitmap.getWidth() * bitmap.getHeight()];
+            bitmap.getPixels(pixels, 0, bitmap.getWidth(), 0, 0, bitmap.getWidth(), bitmap.getHeight());
+            return PaletteColors.fromPixels(pixels);
+        } finally {
+            bitmap.recycle();
+        }
+    }
+
+    private void showCurrentMode() {
+        String json = Settings.Secure.getString(getContentResolver(), PaletteCommand.SETTING);
+        if (json == null) {
+            return;
+        }
+
+        try {
+            JSONObject theme = new JSONObject(json);
+            if ("preset".equals(theme.optString(PaletteCommand.SOURCE))) {
+                String seed = theme.optString(PaletteCommand.PALETTE).replaceFirst("(?i)^#?ff(?=[0-9a-f]{6}$)", "");
+                setStatus("Pinned palette" + (seed.matches("(?i)[0-9a-f]{6}") ? " #" + seed : ""));
+            } else {
+                setStatus("Following wallpaper");
+            }
+        } catch (JSONException ignored) {
+            setStatus("");
+        }
+    }
+
+    private void applyCustom() {
+        String[] args = { "custom", "", "", "" };
+        boolean valid = true;
+        for (int i = 0; i < fields.length; i++) {
+            try {
+                args[i + 1] = PaletteColors.hex(PaletteColors.parse(fields[i].getText().toString()));
+            } catch (IllegalArgumentException incomplete) {
+                fields[i].setError(incomplete.getMessage());
+                valid = false;
+            }
+        }
+        if (valid) {
+            if (syncIcons != null && syncIcons.isChecked()) {
+                args = java.util.Arrays.copyOf(args, 5);
+                args[4] = "sync-icons";
+            }
+            changeMode(args);
+        }
+    }
+
+    private void changeMode(String... args) {
+        paletteApplying = true;
+        setBusy(true, "Applying palette…");
+        new Thread(() -> {
+            try {
+                var result = new JSONObject(RootPalette.run(this, args));
+                var values = result.optJSONArray("colors");
+                String[] colors = values == null ? null : new String[fields.length];
+                if (colors != null) {
+                    for (int i = 0; i < colors.length; i++) {
+                        colors[i] = values.getString(i);
+                    }
+                }
+                runOnUiThread(() -> finishMode(result.optString("message"), colors));
+            } catch (Exception error) {
+                runOnUiThread(() -> finishMode(message(error), null));
+            }
+        }, "palette-apply").start();
+    }
+
+    private void finishMode(String status, String[] colors) {
+        paletteApplying = false;
+        if (isDestroyed()) {
+            Toast.makeText(getApplicationContext(), status, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (colors != null) {
+            showEditorColors(colors);
+        }
+        setBusy(false, status);
+    }
+
+    private void showEditorColors(String[] colors) {
+        for (int i = 0; i < fields.length; i++) {
+            if (!colors[i].contentEquals(fields[i].getText())) {
+                fields[i].setText(colors[i]);
+            }
+        }
+        editorDirty = false;
+    }
+
+    private static String message(Exception error) {
+        return error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
+    }
+
+    private void setBusy(boolean busy, String message) {
+        if (isDestroyed()) {
+            return;
+        }
+
+        this.busy = busy;
+        for (Button button : actions) {
+            button.setEnabled(!busy);
+            button.setAlpha(busy ? 0.55f : 1);
+        }
+        if (syncIcons != null) {
+            syncIcons.setEnabled(!busy);
+        }
+        for (int i = 0; i < fields.length; i++) {
+            fields[i].setEnabled(!busy);
+            swatches[i].setEnabled(!busy);
+        }
+        setStatus(message);
+        if (!busy && paletteAppearanceChanged) {
+            refreshPaletteAppearance();
+        }
+    }
+
+    private void setStatus(String message) {
+        status.setText(message);
+    }
+
+    private Button button(String text, Runnable click, boolean filled) {
+        Button button = styledButton(text, click, filled);
+        actions.add(button);
+        return button;
+    }
+
+    private Button styledButton(String text, Runnable click, boolean filled) {
+        var button = new Button(this);
+        button.setText(text);
+        button.setAllCaps(false);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        button.setTextColor(filled ? onPrimary : primary);
+        button.setStateListAnimator(null);
+        button.setMinimumHeight(dp(48));
+        button.setMinHeight(dp(48));
+        button.setPadding(dp(14), dp(4), dp(14), dp(4));
+        int tint = filled ? onPrimary : primary;
+        var background = shape(filled ? primary : fieldBackground, 26);
+        button.setBackground(new RippleDrawable(
+                ColorStateList.valueOf((tint & 0x00ffffff) | 0x29000000), background, null));
+        button.setOnClickListener(view -> click.run());
+        button.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, -2));
+        return button;
+    }
+
+    private void addButton(LinearLayout row, Button button, boolean gap) {
+        var lp = new LinearLayout.LayoutParams(0, -2, 1);
+        if (gap) {
+            lp.setMarginStart(dp(8));
+        }
+        row.addView(button, lp);
+    }
+
+    private GradientDrawable shape(int color, int radius) {
+        var shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(radius));
+        return shape;
+    }
+
+    private LinearLayout column() {
+        var layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        return layout;
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+}

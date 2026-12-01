@@ -1,0 +1,42 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.shewisoptweaks"
+    android:versionCode="23"
+    android:versionName="0.4">
+    <uses-sdk android:minSdkVersion="35" android:targetSdkVersion="35" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <queries>
+        <package android:name="dev.androidmaterialyou" />
+        <package android:name="com.android.systemui" />
+    </queries>
+    <application
+        android:allowBackup="false"
+        android:label="Shewi's OP Tweaks"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:theme="@style/PaletteTheme">
+        <meta-data android:name="xposedmodule" android:value="true" />
+        <meta-data android:name="xposedminversion" android:value="82" />
+        <meta-data
+            android:name="xposeddescription"
+            android:value="Lock-screen notification and split Quick Settings tweaks for supported OnePlus firmware" />
+        <meta-data android:name="xposedscope" android:resource="@array/xposed_scope" />
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="@integer/palette_config_changes"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <receiver android:name=".PaletteBootReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+        <service
+            android:name=".PaletteRestoreJob"
+            android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+    </application>
+</manifest>
