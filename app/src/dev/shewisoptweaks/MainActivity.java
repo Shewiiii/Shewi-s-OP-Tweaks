@@ -62,9 +62,11 @@ public final class MainActivity extends Activity {
     private Switch syncIcons;
     private Switch disableDiscover;
     private Switch enableShelf;
+    private Button pinButton;
     private boolean shelfUpdating;
     private boolean editorDirty;
     private boolean paletteApplying;
+    private boolean paletteIsPinned;
     private boolean busy;
     private boolean paletteAppearanceChanged;
     private LinearLayout colorRows;
@@ -133,7 +135,9 @@ public final class MainActivity extends Activity {
         var wallpaper = new LinearLayout(this);
         content.addView(wallpaper);
         addButton(wallpaper, button("Automatic (native)", () -> changeMode("automatic"), false), false);
-        addButton(wallpaper, button("Pin current", () -> changeMode("pin"), false), true);
+        pinButton = button(palettePinned() ? "Pinned" : "Pin current", () -> changeMode("pin"), false);
+        setPinButton(palettePinned());
+        addButton(wallpaper, pinButton, true);
 
         heading("Custom palette");
         colorRows = column();
@@ -682,6 +686,7 @@ public final class MainActivity extends Activity {
     private void showCurrentMode() {
         String json = Settings.Secure.getString(getContentResolver(), PaletteCommand.SETTING);
         if (json == null) {
+            setPinButton(false);
             return;
         }
 
@@ -689,12 +694,36 @@ public final class MainActivity extends Activity {
             JSONObject theme = new JSONObject(json);
             if ("preset".equals(theme.optString(PaletteCommand.SOURCE))) {
                 String seed = theme.optString(PaletteCommand.PALETTE).replaceFirst("(?i)^#?ff(?=[0-9a-f]{6}$)", "");
+                setPinButton(true);
                 setStatus("Pinned palette" + (seed.matches("(?i)[0-9a-f]{6}") ? " #" + seed : ""));
             } else {
+                setPinButton(false);
                 setStatus("Following wallpaper");
             }
         } catch (JSONException ignored) {
+            setPinButton(false);
             setStatus("");
+        }
+    }
+
+    private boolean palettePinned() {
+        String json = Settings.Secure.getString(getContentResolver(), PaletteCommand.SETTING);
+        if (json == null) {
+            return false;
+        }
+        try {
+            return "preset".equals(new JSONObject(json).optString(PaletteCommand.SOURCE));
+        } catch (JSONException ignored) {
+            return false;
+        }
+    }
+
+    private void setPinButton(boolean pinned) {
+        paletteIsPinned = pinned;
+        if (pinButton != null) {
+            pinButton.setText(pinned ? "Pinned" : "Pin current");
+            pinButton.setEnabled(!busy && !pinned);
+            pinButton.setAlpha(busy || pinned ? 0.55f : 1f);
         }
     }
 
@@ -747,6 +776,7 @@ public final class MainActivity extends Activity {
         if (colors != null) {
             showEditorColors(colors);
         }
+        setPinButton(palettePinned());
         setBusy(false, status);
     }
 
@@ -770,8 +800,9 @@ public final class MainActivity extends Activity {
 
         this.busy = busy;
         for (Button button : actions) {
-            button.setEnabled(!busy);
-            button.setAlpha(busy ? 0.55f : 1);
+            boolean pinnedButton = button == pinButton && paletteIsPinned;
+            button.setEnabled(!busy && !pinnedButton);
+            button.setAlpha(busy || pinnedButton ? 0.55f : 1f);
         }
         if (syncIcons != null) {
             syncIcons.setEnabled(!busy);
