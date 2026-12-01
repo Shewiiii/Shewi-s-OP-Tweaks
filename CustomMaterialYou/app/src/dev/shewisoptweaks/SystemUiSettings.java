@@ -3,58 +3,132 @@ package dev.shewisoptweaks;
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
-import android.os.Build;
 import android.provider.Settings;
+import android.view.MotionEvent;
+import android.view.View;
 
-import java.util.HashMap;
-import java.util.Map;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 
 public final class SystemUiSettings {
     public static final String ACTIVE_APPS_KEY = "shewi_op_tweaks_split_active_apps";
 
     private static final String SYSTEM_UI = "com.android.systemui";
-    private static final int TESTED_ANDROID_API = 37;
-    private static final Map<String, Boolean> MATCHING_ARCHIVES = new HashMap<>();
 
-    private static final String FINGERPRINT =
-            "OnePlus/CPH2747/OP611FL1:17/CP2A.260605.016/"
-            + "B.R4T3.55357f5-2eb9868-2eda512:user/release-keys";
-
-    static boolean isTestedFirmware() {
-        return FINGERPRINT.equals(Build.FINGERPRINT);
+    public enum Mod {
+        PILL_KILLER,
+        ACTIVE_APPS
     }
 
-    static boolean supportsDevice(Context context) {
-        if (isTestedFirmware()) {
-            return true;
-        }
-        if (Build.VERSION.SDK_INT != TESTED_ANDROID_API) {
-            return false;
-        }
+    public static boolean supportsBasicSystemUi(ApplicationInfo app) {
+        return app != null
+                && SYSTEM_UI.equals(app.packageName)
+                && (app.flags & ApplicationInfo.FLAG_SYSTEM) != 0
+                && app.sourceDir != null;
+    }
 
+    public static boolean supportsMod(Context context, Mod mod) {
         try {
             var flags = PackageManager.ApplicationInfoFlags.of(0L);
-            return supportsDevice(context.getPackageManager().getApplicationInfo(SYSTEM_UI, flags));
+            ApplicationInfo app = context.getPackageManager().getApplicationInfo(SYSTEM_UI, flags);
+            if (!supportsBasicSystemUi(app)) {
+                return false;
+            }
+            Context systemUi = context.createPackageContext(
+                    SYSTEM_UI, Context.CONTEXT_INCLUDE_CODE | Context.CONTEXT_IGNORE_SECURITY);
+            return structuralSupport(systemUi.getClassLoader(), mod);
         } catch (PackageManager.NameNotFoundException | SecurityException failure) {
             return false;
         }
     }
 
-    public static boolean supportsDevice(ApplicationInfo app) {
-        if (isTestedFirmware()) {
-            return true;
-        }
+    public static boolean supportsMod(ApplicationInfo app, Mod mod, ClassLoader classLoader) {
+        return supportsBasicSystemUi(app) && structuralSupport(classLoader, mod);
+    }
 
-        // The OEM hooks depend on the Android framework and System UI
-        if (Build.VERSION.SDK_INT != TESTED_ANDROID_API || app == null
-                || !SYSTEM_UI.equals(app.packageName) || (app.flags & ApplicationInfo.FLAG_SYSTEM) == 0
-                || app.sourceDir == null || (app.splitSourceDirs != null && app.splitSourceDirs.length > 0)) {
+    private static boolean structuralSupport(ClassLoader loader, Mod mod) {
+        if (loader == null) {
             return false;
         }
-
-        synchronized (MATCHING_ARCHIVES) {
-            return MATCHING_ARCHIVES.computeIfAbsent(app.sourceDir, SystemUiArchive::matchesTestedArchive);
+        try {
+            return mod == Mod.PILL_KILLER
+                    ? supportsPillKiller(loader)
+                    : supportsActiveApps(loader);
+        } catch (ReflectiveOperationException | LinkageError failure) {
+            return false;
         }
+    }
+
+    private static boolean supportsPillKiller(ClassLoader loader)
+            throws ReflectiveOperationException {
+        String notification = SYSTEM_UI + ".statusbar.notification.";
+        Class<?> window = loader.loadClass(SYSTEM_UI + ".shade.NotificationShadeWindowView");
+        Class<?> stack = loader.loadClass(notification + "stack.NotificationStackScrollLayout");
+        Class<?> row = loader.loadClass(notification + "row.ExpandableNotificationRow");
+        Class<?> expandableView = loader.loadClass(notification + "row.ExpandableView");
+
+        method(window, "dispatchTouchEvent", MotionEvent.class);
+        Field ambient = field(stack, "mAmbientState");
+        field(ambient.getType(), "mStatusBarState");
+        method(stack, "getOwnScrollY");
+        method(stack, "getChildAtRawPosition", float.class, float.class);
+        field(row, "mShowingPublic");
+        method(row, "shouldShowPublic");
+        method(row, "areGutsExposed");
+        method(row, "isContentExpandable");
+        method(row, "isShowingExpanded");
+        method(row, "isSummaryWithChildren");
+
+        Field expandHelper = field(stack, "mExpandHelper");
+        Field expandHelperExtension = field(expandHelper.getType(), "mExt");
+        Class<?> extension = loader.loadClass("com.oplus.systemui.OplusExpandHelperExImpl");
+        field(extension, "expandTriggeredFlag");
+        method(extension, "triggerExpand", expandableView, MotionEvent.class,
+                float.class, float.class, float.class, String.class);
+
+        Class<?> delegate = loader.loadClass(
+                "com.oplus.systemui.notification.material.NotificationSpotLightDelegate");
+        Field companion = field(delegate, "Companion");
+        method(companion.getType(), "suppressUntilPointerUp", View.class, boolean.class);
+
+        Class<?> stateManager = loader.loadClass(
+                "com.oplus.systemui.notification.lockscreen."
+                        + "statemanager.LockScreenNotificationExtStateManager");
+        method(stateManager, "goToExtState", boolean.class, int.class,
+                String.class, int.class, android.os.Bundle.class);
+        method(stateManager, "getExtState");
+        method(stateManager, "onEnterKeyguard");
+        return true;
+    }
+
+    private static boolean supportsActiveApps(ClassLoader loader)
+            throws ReflectiveOperationException {
+        Class<?> header = loader.loadClass(
+                "com.oplus.systemui.plugins.qs.quickentrance.OplusQSQuickEntranceComponent");
+        method(header, "onInit");
+        field(header, "leftPlaceHolder");
+        method(header, "getEditBtnBackgroundProxy");
+        method(header, "refreshItemViewBackground$1");
+        Class<?> background = method(header, "getEditBtnBackgroundProxy").getReturnType();
+        method(background, "refreshViewBackground");
+        Field menu = field(header, "qsMoreButtonPopupWindowController");
+        Field dialog = field(menu.getType(), "fgsDialogController");
+        method(dialog.getType(), "getTitle");
+        method(dialog.getType(), "showDialog", View.class);
+        return true;
+    }
+
+    private static Method method(Class<?> owner, String name, Class<?>... types)
+            throws NoSuchMethodException {
+        Method method = owner.getDeclaredMethod(name, types);
+        method.setAccessible(true);
+        return method;
+    }
+
+    private static Field field(Class<?> owner, String name) throws NoSuchFieldException {
+        Field field = owner.getDeclaredField(name);
+        field.setAccessible(true);
+        return field;
     }
 
     public static boolean isEnabled(Context context, String key) {

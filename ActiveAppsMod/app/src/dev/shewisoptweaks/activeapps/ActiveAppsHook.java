@@ -35,7 +35,8 @@ public final class ActiveAppsHook implements IXposedHookLoadPackage {
     @Override
     public void handleLoadPackage(LoadPackageParam param) {
         if (!SYSTEM_UI.equals(param.packageName) || !SYSTEM_UI.equals(param.processName)
-                || !SystemUiSettings.supportsDevice(param.appInfo)) {
+                || !SystemUiSettings.supportsBasicSystemUi(param.appInfo)
+                || !supportsDevice(param.classLoader)) {
             return;
         }
 
@@ -47,7 +48,37 @@ public final class ActiveAppsHook implements IXposedHookLoadPackage {
         }
     }
 
+    public static boolean supportsDevice(ClassLoader loader) {
+        try {
+            resolveInstall(loader);
+            return true;
+        } catch (ReflectiveOperationException | LinkageError failure) {
+            XposedBridge.log("Active Apps Mod: structural compatibility failed ("
+                    + failure.getClass().getSimpleName() + ")");
+            return false;
+        }
+    }
+
+    private static void resolveInstall(ClassLoader loader) throws ReflectiveOperationException {
+        var header = loader.loadClass(HEADER);
+        var init = header.getDeclaredMethod("onInit");
+        var placeholder = header.getDeclaredField("leftPlaceHolder");
+        var editBackground = header.getDeclaredMethod("getEditBtnBackgroundProxy");
+        var refreshBackground = header.getDeclaredMethod("refreshItemViewBackground$1");
+        Class<?> backgroundClass = editBackground.getReturnType();
+        var refreshProxy = backgroundClass.getDeclaredMethod("refreshViewBackground");
+        var menu = header.getDeclaredField("qsMoreButtonPopupWindowController");
+        var dialog = menu.getType().getDeclaredField("fgsDialogController");
+        var title = dialog.getType().getDeclaredMethod("getTitle");
+        var showDialog = dialog.getType().getDeclaredMethod("showDialog", View.class);
+        placeholder.setAccessible(true);
+        editBackground.setAccessible(true);
+        menu.setAccessible(true);
+        dialog.setAccessible(true);
+    }
+
     private static void install(ClassLoader loader) throws ReflectiveOperationException {
+        resolveInstall(loader);
         var header = loader.loadClass(HEADER);
         var init = header.getDeclaredMethod("onInit");
         var placeholder = header.getDeclaredField("leftPlaceHolder");

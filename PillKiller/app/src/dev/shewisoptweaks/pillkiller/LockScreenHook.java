@@ -31,7 +31,8 @@ public final class LockScreenHook implements IXposedHookLoadPackage {
     @Override
     public void handleLoadPackage(LoadPackageParam param) {
         if (!SYSTEM_UI.equals(param.packageName) || !SYSTEM_UI.equals(param.processName)
-                || !SystemUiSettings.supportsDevice(param.appInfo)) {
+                || !SystemUiSettings.supportsBasicSystemUi(param.appInfo)
+                || !supportsDevice(param.classLoader)) {
             return;
         }
 
@@ -47,6 +48,18 @@ public final class LockScreenHook implements IXposedHookLoadPackage {
             XposedBridge.log("Pill Killer: lock-screen capsule hook loaded");
         } catch (Throwable failure) {
             logFailure("pill hook installation", failure);
+        }
+    }
+
+    public static boolean supportsDevice(ClassLoader loader) {
+        try {
+            new FirmwareMethods(loader);
+            new LockScreenCapsuleHook(loader);
+            return true;
+        } catch (ReflectiveOperationException | LinkageError failure) {
+            XposedBridge.log("Pill Killer: structural compatibility failed ("
+                    + failure.getClass().getSimpleName() + ")");
+            return false;
         }
     }
 

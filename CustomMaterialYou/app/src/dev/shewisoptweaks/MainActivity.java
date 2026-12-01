@@ -19,6 +19,7 @@ import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.TextWatcher;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -36,7 +37,9 @@ import android.widget.Toast;
 import dev.shewisoptweaks.pillkiller.LockScreenSettings;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -51,7 +54,7 @@ public final class MainActivity extends Activity {
     private final View[] swatches = new View[LABELS.length];
     private final List<Button> actions = new ArrayList<>();
     private final List<SystemUiSwitch> systemUiSwitches = new ArrayList<>();
-    private Boolean systemUiSupported;
+    private final Map<SystemUiSettings.Mod, Boolean> systemUiSupported = new EnumMap<>(SystemUiSettings.Mod.class);
     private SharedPreferences drafts;
     private ScrollView scroll;
     private LinearLayout content;
@@ -91,7 +94,6 @@ public final class MainActivity extends Activity {
 
         setContentView(scroll);
         String[] savedColors = saved == null ? null : saved.getStringArray(EDITOR_COLORS);
-        systemUiSupported = SystemUiSettings.isTestedFirmware() ? Boolean.TRUE : null;
         renderContent(savedColors);
         checkSystemUiSupport();
         showCurrentMode();
@@ -205,13 +207,15 @@ public final class MainActivity extends Activity {
     private void addLockScreenSection() {
         var card = settingsCard("Pill Killer");
         addSystemUiSwitch(card, "Swipe down to expand notifications", LockScreenSettings.KEY,
-                "Enable this app for System UI in Vector and restart once.");
+                "Enable this app for System UI in Vector and restart once.",
+                SystemUiSettings.Mod.PILL_KILLER);
     }
 
     private void addActiveAppsSection() {
         var card = settingsCard("Active Apps Mod");
         addSystemUiSwitch(card, "Show Active Apps in split Quick Settings", SystemUiSettings.ACTIVE_APPS_KEY,
-                "Tap the grid icon beside Edit in split Quick Settings. Uses the System UI scope in Vector.");
+                "Tap the grid icon beside Edit in split Quick Settings. Uses the System UI scope in Vector.",
+                SystemUiSettings.Mod.ACTIVE_APPS);
     }
 
     private void addShelfSection() {
@@ -311,12 +315,14 @@ public final class MainActivity extends Activity {
         return toggle;
     }
 
-    private record SystemUiSwitch(Switch toggle, TextView description, String key, String help) {}
+    private record SystemUiSwitch(Switch toggle, TextView description, String key, String help,
+            SystemUiSettings.Mod mod) {}
 
-    private void addSystemUiSwitch(LinearLayout card, String label, String key, String help) {
+    private void addSystemUiSwitch(LinearLayout card, String label, String key, String help,
+            SystemUiSettings.Mod mod) {
         var toggle = settingsSwitch(label);
         var description = text("", 14, supporting);
-        var binding = new SystemUiSwitch(toggle, description, key, help);
+        var binding = new SystemUiSwitch(toggle, description, key, help, mod);
         systemUiSwitches.add(binding);
         refreshSystemUiSwitch(binding);
 
@@ -326,15 +332,22 @@ public final class MainActivity extends Activity {
     }
 
     private void checkSystemUiSupport() {
-        if (systemUiSupported != null) {
+        if (systemUiSupported.containsKey(SystemUiSettings.Mod.PILL_KILLER)
+                && systemUiSupported.containsKey(SystemUiSettings.Mod.ACTIVE_APPS)) {
             return;
         }
 
         new Thread(() -> {
-            boolean supported = SystemUiSettings.supportsDevice(this);
+            boolean pillSupported = SystemUiSettings.supportsMod(
+                    this, SystemUiSettings.Mod.PILL_KILLER);
+            boolean activeAppsSupported = SystemUiSettings.supportsMod(
+                    this, SystemUiSettings.Mod.ACTIVE_APPS);
             runOnUiThread(() -> {
                 if (!isDestroyed()) {
-                    systemUiSupported = supported;
+                    systemUiSupported.put(SystemUiSettings.Mod.PILL_KILLER, pillSupported);
+                    systemUiSupported.put(SystemUiSettings.Mod.ACTIVE_APPS, activeAppsSupported);
+                    Log.i("ShewiCompat", "Pill Killer=" + pillSupported
+                            + ", Active Apps=" + activeAppsSupported);
                     systemUiSwitches.forEach(this::refreshSystemUiSwitch);
                 }
             });
@@ -342,10 +355,11 @@ public final class MainActivity extends Activity {
     }
 
     private void refreshSystemUiSwitch(SystemUiSwitch binding) {
-        boolean supported = Boolean.TRUE.equals(systemUiSupported);
+        Boolean result = systemUiSupported.get(binding.mod());
+        boolean supported = Boolean.TRUE.equals(result);
         binding.toggle().setChecked(supported && SystemUiSettings.isEnabled(this, binding.key()));
         binding.toggle().setEnabled(supported);
-        binding.description().setText(systemUiSupported == null
+        binding.description().setText(result == null
                 ? "Checking System UI compatibility…"
                 : supported ? binding.help() : "This tweak requires a compatible System UI build.");
     }
