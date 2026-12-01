@@ -2,6 +2,7 @@ package dev.shewisoptweaks;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
@@ -11,6 +12,7 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.ColorSpace;
 import android.graphics.ImageDecoder;
+import android.graphics.Outline;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
@@ -18,11 +20,17 @@ import android.os.Bundle;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputFilter;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.TextPaint;
 import android.text.TextWatcher;
+import android.text.method.LinkMovementMethod;
+import android.text.style.ClickableSpan;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewOutlineProvider;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowManager;
@@ -32,6 +40,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.Toast;
 import dev.shewisoptweaks.pillkiller.LockScreenSettings;
@@ -126,10 +135,32 @@ public final class MainActivity extends Activity {
         center.addView(content, new FrameLayout.LayoutParams(width, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         scroll.addView(center);
 
-        var title = text(getApplicationInfo().loadLabel(getPackageManager()).toString(), 30, foreground);
+        var titleRow = new LinearLayout(this);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        titleRow.setPadding(0, dp(4), 0, dp(20));
+        content.addView(titleRow);
+
+        var appIcon = new ImageView(this);
+        appIcon.setImageDrawable(getApplicationInfo().loadIcon(getPackageManager()));
+        appIcon.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        appIcon.setClipToOutline(true);
+        appIcon.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                int diameter = Math.min(view.getWidth(), view.getHeight());
+                int left = (view.getWidth() - diameter) / 2;
+                int top = (view.getHeight() - diameter) / 2;
+                outline.setOval(left, top, left + diameter, top + diameter);
+            }
+        });
+        appIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        var iconLayout = new LinearLayout.LayoutParams(dp(40), dp(40));
+        iconLayout.setMarginEnd(dp(12));
+        titleRow.addView(appIcon, iconLayout);
+
+        var title = text(getApplicationInfo().loadLabel(getPackageManager()).toString(), 20, foreground);
         title.setAccessibilityHeading(true);
-        title.setPadding(0, dp(4), 0, dp(20));
-        content.addView(title);
+        titleRow.addView(title);
 
         heading("Custom Material You");
         var wallpaper = new LinearLayout(this);
@@ -177,7 +208,37 @@ public final class MainActivity extends Activity {
         addLockScreenSection();
         addShelfSection();
         addActiveAppsSection();
+        addCreditFooter();
         showShelfMode(ShelfSettings.currentMode(getContentResolver()));
+    }
+
+    private void addCreditFooter() {
+        String credit = "Art by Alu";
+        var footer = text(credit, 12, supporting);
+        footer.setGravity(Gravity.CENTER);
+        footer.setPadding(0, dp(20), 0, dp(8));
+
+        var styled = new SpannableString(credit);
+        styled.setSpan(new ClickableSpan() {
+            @Override
+            public void onClick(View view) {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW,
+                            Uri.parse("https://www.pixiv.net/en/artworks/147625300")));
+                } catch (ActivityNotFoundException failure) {
+                    Toast.makeText(MainActivity.this, "No app can open this link.", Toast.LENGTH_SHORT).show();
+                }
+            }
+
+            @Override
+            public void updateDrawState(TextPaint paint) {
+                paint.setColor(primary);
+                paint.setUnderlineText(false);
+            }
+        }, "Art by ".length(), styled.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        footer.setText(styled);
+        footer.setMovementMethod(LinkMovementMethod.getInstance());
+        content.addView(footer);
     }
 
     @Override
