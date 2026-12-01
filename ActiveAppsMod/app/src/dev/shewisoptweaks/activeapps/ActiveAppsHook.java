@@ -35,7 +35,7 @@ public final class ActiveAppsHook implements IXposedHookLoadPackage {
     @Override
     public void handleLoadPackage(LoadPackageParam param) {
         if (!SYSTEM_UI.equals(param.packageName) || !SYSTEM_UI.equals(param.processName)
-                || !SystemUiSettings.supportsDevice()) {
+                || !SystemUiSettings.supportsDevice(param.appInfo)) {
             return;
         }
 

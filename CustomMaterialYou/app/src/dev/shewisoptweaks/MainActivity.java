@@ -50,6 +50,8 @@ public final class MainActivity extends Activity {
     private final EditText[] fields = new EditText[LABELS.length];
     private final View[] swatches = new View[LABELS.length];
     private final List<Button> actions = new ArrayList<>();
+    private final List<SystemUiSwitch> systemUiSwitches = new ArrayList<>();
+    private Boolean systemUiSupported;
     private SharedPreferences drafts;
     private ScrollView scroll;
     private LinearLayout content;
@@ -89,7 +91,9 @@ public final class MainActivity extends Activity {
 
         setContentView(scroll);
         String[] savedColors = saved == null ? null : saved.getStringArray(EDITOR_COLORS);
+        systemUiSupported = SystemUiSettings.isTestedFirmware() ? Boolean.TRUE : null;
         renderContent(savedColors);
+        checkSystemUiSupport();
         showCurrentMode();
         importPreviousPalette();
     }
@@ -107,6 +111,7 @@ public final class MainActivity extends Activity {
         onPrimary = systemRole("on_primary", dark);
 
         actions.clear();
+        systemUiSwitches.clear();
         scroll.setBackgroundColor(surface);
         scroll.removeAllViews();
         var center = new FrameLayout(this);
@@ -306,15 +311,43 @@ public final class MainActivity extends Activity {
         return toggle;
     }
 
+    private record SystemUiSwitch(Switch toggle, TextView description, String key, String help) {}
+
     private void addSystemUiSwitch(LinearLayout card, String label, String key, String help) {
-        boolean supported = SystemUiSettings.supportsDevice();
         var toggle = settingsSwitch(label);
-        toggle.setChecked(supported && SystemUiSettings.isEnabled(this, key));
-        toggle.setEnabled(supported);
+        var description = text("", 14, supporting);
+        var binding = new SystemUiSwitch(toggle, description, key, help);
+        systemUiSwitches.add(binding);
+        refreshSystemUiSwitch(binding);
+
         toggle.setOnClickListener(view -> updateSystemUiSwitch(toggle, key));
         card.addView(toggle);
-        card.addView(text(supported ? help : "Available on OnePlus 15 running CPH2747_17.0.0.102(EX01).",
-                14, supporting));
+        card.addView(description);
+    }
+
+    private void checkSystemUiSupport() {
+        if (systemUiSupported != null) {
+            return;
+        }
+
+        new Thread(() -> {
+            boolean supported = SystemUiSettings.supportsDevice(this);
+            runOnUiThread(() -> {
+                if (!isDestroyed()) {
+                    systemUiSupported = supported;
+                    systemUiSwitches.forEach(this::refreshSystemUiSwitch);
+                }
+            });
+        }, "system-ui-compatibility").start();
+    }
+
+    private void refreshSystemUiSwitch(SystemUiSwitch binding) {
+        boolean supported = Boolean.TRUE.equals(systemUiSupported);
+        binding.toggle().setChecked(supported && SystemUiSettings.isEnabled(this, binding.key()));
+        binding.toggle().setEnabled(supported);
+        binding.description().setText(systemUiSupported == null
+                ? "Checking System UI compatibility…"
+                : supported ? binding.help() : "This tweak requires a compatible System UI build.");
     }
 
     private void updateSystemUiSwitch(Switch toggle, String key) {
