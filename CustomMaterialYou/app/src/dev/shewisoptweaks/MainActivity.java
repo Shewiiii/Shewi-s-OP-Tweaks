@@ -44,6 +44,7 @@ public final class MainActivity extends Activity {
     private static final int PICK_IMAGE = 1;
     private static final int SAMPLE_SIZE = 320;
     private static final int SECTION_TITLE_BOTTOM_DP = 16;
+    private static final String EDITOR_COLORS = "editorColors";
     private static final String[] LABELS = {"Primary", "Secondary", "Tertiary"};
 
     private final EditText[] fields = new EditText[LABELS.length];
@@ -56,6 +57,8 @@ public final class MainActivity extends Activity {
     private Switch disableDiscover;
     private Switch enableShelf;
     private boolean shelfUpdating;
+    private boolean editorDirty;
+    private boolean paletteApplying;
     private LinearLayout colorRows;
     private int surface;
     private int container;
@@ -118,9 +121,11 @@ public final class MainActivity extends Activity {
         colorRows.setBackground(shape(container, 22));
         colorRows.setPadding(dp(12), dp(6), dp(12), dp(6));
         content.addView(colorRows);
+        String[] savedColors = saved == null ? null : saved.getStringArray(EDITOR_COLORS);
         for (int i = 0; i < fields.length; i++) {
-            addColorField(i);
+            addColorField(i, savedColors == null ? PaletteColors.hex(systemAccent(i)) : savedColors[i]);
         }
+        editorDirty = savedColors != null;
 
         var applyLayout = new LinearLayout.LayoutParams(-1, -2);
         applyLayout.topMargin = dp(12);
@@ -184,8 +189,27 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (!editorDirty && !paletteApplying) {
+            var active = new String[fields.length];
+            for (int i = 0; i < active.length; i++) {
+                active[i] = PaletteColors.hex(systemAccent(i));
+            }
+            showEditorColors(active);
+        }
         if (!shelfUpdating) {
             showShelfMode(ShelfSettings.currentMode(getContentResolver()));
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (editorDirty && !paletteApplying) {
+            var colors = new String[fields.length];
+            for (int i = 0; i < colors.length; i++) {
+                colors[i] = fields[i].getText().toString();
+            }
+            outState.putStringArray(EDITOR_COLORS, colors);
         }
     }
 
@@ -318,23 +342,16 @@ public final class MainActivity extends Activity {
         new Thread(() -> {
             try {
                 var previous = new JSONObject(RootPalette.run(this, "import"));
-                runOnUiThread(() -> applyImportedDraft(previous));
+                runOnUiThread(() -> applyImportedPreferences(previous));
             } catch (Exception failure) {
                 runOnUiThread(() -> setBusy(false, "Palette import failed. " + message(failure)));
             }
         }, "palette-import").start();
     }
 
-    private void applyImportedDraft(JSONObject previous) {
+    private void applyImportedPreferences(JSONObject previous) {
         if (isDestroyed()) {
             return;
-        }
-
-        for (int i = 0; i < fields.length; i++) {
-            String name = "color" + i;
-            if (previous.has(name)) {
-                fields[i].setText(previous.optString(name));
-            }
         }
 
         var saved = drafts.edit().putBoolean("importedPreviousPalette", true);
@@ -349,7 +366,7 @@ public final class MainActivity extends Activity {
         setBusy(false, "Palette settings imported");
     }
 
-    private void addColorField(int index) {
+    private void addColorField(int index, String initial) {
         var row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(dp(58));
@@ -373,22 +390,22 @@ public final class MainActivity extends Activity {
         swatches[index] = swatch;
 
         onEdit(field, value -> {
+            editorDirty = true;
             try {
                 int color = PaletteColors.parse(value);
                 setSwatch(swatch, color);
-                drafts.edit().putString("color" + index, PaletteColors.hex(color)).apply();
             } catch (IllegalArgumentException incomplete) {
                 setSwatch(swatch, Color.TRANSPARENT);
             }
         });
 
-        String initial = drafts.getString("color" + index, PaletteColors.hex(systemAccent(index)));
         field.setText(initial);
         colorRows.addView(row);
     }
 
     private int systemAccent(int index) {
-        int resource = getResources().getIdentifier("system_accent" + (index + 1) + "_500", "color", "android");
+        String name = PaletteCommand.EDITOR_ACCENTS.get(index);
+        int resource = getResources().getIdentifier(name, "color", "android");
         return resource == 0 ? PaletteColors.DEFAULTS[index] : getColor(resource);
     }
 
@@ -610,23 +627,44 @@ public final class MainActivity extends Activity {
     }
 
     private void changeMode(String... args) {
+        paletteApplying = true;
         setBusy(true, "Applying palette…");
         new Thread(() -> {
-            String result;
             try {
-                result = RootPalette.run(this, args);
-            } catch (Exception error) {
-                result = message(error);
-            }
-            String text = result;
-            runOnUiThread(() -> {
-                if (isDestroyed()) {
-                    Toast.makeText(getApplicationContext(), text, Toast.LENGTH_SHORT).show();
-                } else {
-                    setBusy(false, text);
+                var result = new JSONObject(RootPalette.run(this, args));
+                var values = result.optJSONArray("colors");
+                String[] colors = values == null ? null : new String[fields.length];
+                if (colors != null) {
+                    for (int i = 0; i < colors.length; i++) {
+                        colors[i] = values.getString(i);
+                    }
                 }
-            });
+                runOnUiThread(() -> finishMode(result.optString("message"), colors));
+            } catch (Exception error) {
+                runOnUiThread(() -> finishMode(message(error), null));
+            }
         }, "palette-apply").start();
+    }
+
+    private void finishMode(String status, String[] colors) {
+        paletteApplying = false;
+        if (isDestroyed()) {
+            Toast.makeText(getApplicationContext(), status, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (colors != null) {
+            showEditorColors(colors);
+        }
+        setBusy(false, status);
+    }
+
+    private void showEditorColors(String[] colors) {
+        for (int i = 0; i < fields.length; i++) {
+            if (!colors[i].contentEquals(fields[i].getText())) {
+                fields[i].setText(colors[i]);
+            }
+        }
+        editorDirty = false;
     }
 
     private static String message(Exception error) {

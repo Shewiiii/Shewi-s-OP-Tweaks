@@ -23,6 +23,9 @@ public final class PaletteCommand {
     static final String SETTING = "theme_customization_overlay_packages";
     static final String SOURCE = "android.theme.customization.color_source";
     static final String PALETTE = "android.theme.customization.system_palette";
+    static final List<String> EDITOR_ACCENTS = List.of(
+        "system_accent1_500", "system_accent2_500", "system_accent3_500"
+    );
     private static final String STYLE = "android.theme.customization.theme_style";
     private static final String MUTED_STYLE = "TONAL_SPOT";
     private static final String ACCENT = "android.theme.customization.accent_color";
@@ -111,7 +114,7 @@ public final class PaletteCommand {
                 default:
                     throw new IllegalArgumentException("Unknown palette mode.");
             }
-            apply(mode, seeds, state, syncIcons, file);
+            System.out.println(apply(mode, seeds, state, syncIcons, file));
         }
     }
 
@@ -166,7 +169,7 @@ public final class PaletteCommand {
         };
     }
 
-    private static void apply(
+    private static JSONObject apply(
         String mode, int[] seeds, JSONObject state, boolean syncIcons, Path file
     ) throws Exception {
         String original = readTheme();
@@ -176,8 +179,14 @@ public final class PaletteCommand {
             enabled(overlays, OWNER + OVERLAYS[0]), enabled(overlays, OWNER + OVERLAYS[1]),
         };
         boolean legacyEnabled = enabled(overlays, LEGACY);
-        String candidate = null;
+        boolean ownsTheme = state.optString("mode").equals("custom") && theme.optString(SOURCE).equals(PRESET)
+            && theme.optString(PALETTE).equalsIgnoreCase(state.optString("seed"));
+        if (mode.equals("pin") && ownsTheme && (wasEnabled[0] || wasEnabled[1] || legacyEnabled)) {
+            // Custom mode already pins the seed and restores the active accent overlay at boot
+            return new JSONObject().put("message", "Current custom palette pinned");
+        }
 
+        String candidate = null;
         if (mode.equals("custom")) {
             theme.put(SOURCE, PRESET);
 
@@ -190,19 +199,13 @@ public final class PaletteCommand {
                 theme.put("material_you_overlay_enable", 1);
             }
         } else if (mode.equals("pin")) {
-            if (state.optString("mode").equals("custom") && theme.optString(SOURCE).equals(PRESET)
-                && theme.optString(PALETTE).equalsIgnoreCase(state.optString("seed"))) {
-                theme = parseTheme(state.getString("baseTheme"));
-            }
-
             String seed = theme.optString(PALETTE);
             if (!seed.matches("(?i)#?(?:[0-9a-f]{6}|[0-9a-f]{8})")) {
                 throw new IOException("Android has no wallpaper palette to pin. Apply the wallpaper again first.");
             }
             theme.put(SOURCE, PRESET);
         } else {
-            if (state.optString("mode").equals("custom") && theme.optString(SOURCE).equals(PRESET)
-                && theme.optString(PALETTE).equalsIgnoreCase(state.optString("seed"))) {
+            if (ownsTheme) {
                 theme = parseTheme(state.getString("baseTheme"));
             }
             theme.put(SOURCE, WALLPAPER);
@@ -212,6 +215,7 @@ public final class PaletteCommand {
         Map<String, Integer> customColors = seeds == null ? Map.of() : PaletteColors.accents(seeds);
         ColorOsAccent.Change iconChange = ColorOsAccent.prepare(state, customColors, syncIcons);
         boolean iconsUpdated = false;
+        var result = new JSONObject();
         try {
             if (!customColors.isEmpty()) {
                 candidate = OVERLAYS[wasEnabled[0] ? 1 : 0];
@@ -268,6 +272,17 @@ public final class PaletteCommand {
                 }
                 state.put("seeds", colors);
             }
+            if (mode.equals("automatic") || mode.equals("custom")) {
+                var colors = new JSONArray();
+                for (String resource : EDITOR_ACCENTS) {
+                    Integer color = mode.equals("custom") ? customColors.get(resource) : readColor(resource);
+                    if (color == null) {
+                        throw new IOException("Could not read the active accent colors.");
+                    }
+                    colors.put(PaletteColors.hex(color));
+                }
+                result.put("colors", colors);
+            }
             state.put("mode", mode);
             state.put("syncIcons", syncIcons);
             saveState(file, state);
@@ -289,9 +304,9 @@ public final class PaletteCommand {
             throw failure;
         }
 
-        System.out.println(switch (mode) {
+        return result.put("message", switch (mode) {
             case "custom" -> "Custom palette applied";
-            case "pin" -> "Wallpaper palette pinned";
+            case "pin" -> "Current palette pinned";
             default -> "Automatic wallpaper colors enabled";
         });
     }
@@ -321,10 +336,8 @@ public final class PaletteCommand {
                 overlay("enable", identifier);
             }
 
-            boolean correct = true;
-            for (String resource : List.of(
-                "system_accent1_500", "system_accent2_500", "system_accent3_500", "system_primary_dark"
-            )) {
+            boolean correct = readsColor("system_primary_dark", colors.get("system_primary_dark"));
+            for (String resource : EDITOR_ACCENTS) {
                 correct &= readsColor(resource, colors.get(resource));
             }
             if (correct) {
@@ -335,13 +348,18 @@ public final class PaletteCommand {
     }
 
     private static boolean readsColor(String resource, int expected) throws IOException {
+        Integer actual = readColor(resource);
+        return actual != null && actual == expected;
+    }
+
+    private static Integer readColor(String resource) throws IOException {
         String output = overlay("lookup", "android", "android:color/" + resource);
         var match = HEX_COLOR.matcher(output);
         if (!match.find()) {
-            return false;
+            return null;
         }
-        String actual = match.group(1);
-        return (actual.length() == 6 ? "FF" + actual : actual).equalsIgnoreCase(PaletteColors.argb(expected));
+        String hex = match.group(1);
+        return Integer.parseUnsignedInt(hex.length() == 6 ? "FF" + hex : hex, 16);
     }
 
     private static void fabricate(String name, Map<String, Integer> colors) throws IOException {
