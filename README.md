@@ -1,8 +1,8 @@
 <div align="center">
   <img src="docs/readme-icon.svg" alt="Shewi's OP Tweaks app icon" width="160">
-  <h3>
+  <div>
     <img src="docs/readme-title.svg" alt="Shewi's OP Tweaks" width="300">
-  </h3>
+  </div>
   <i>Art by <a href="https://www.pixiv.net/en/artworks/147625300">Alu</a></i>
 </div>
 <br>
