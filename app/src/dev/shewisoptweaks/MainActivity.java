@@ -134,7 +134,7 @@ public final class MainActivity extends Activity {
         heading("Custom Material You");
         var wallpaper = new LinearLayout(this);
         content.addView(wallpaper);
-        addButton(wallpaper, button("Automatic (native)", () -> changeMode("automatic"), false), false);
+        addButton(wallpaper, button("Auto (native)", () -> changeMode("automatic"), false), false);
         pinButton = button(palettePinned() ? "Pinned" : "Pin current", () -> changeMode("pin"), false);
         setPinButton(palettePinned());
         addButton(wallpaper, pinButton, true);
