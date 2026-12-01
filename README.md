@@ -1,6 +1,8 @@
 <div align="center">
   <img src="docs/readme-icon.svg" alt="Shewi's OP Tweaks app icon" width="160">
-  <h1>Shewi's OP Tweaks</h1>
+  <h3>
+    <img src="docs/readme-title.svg" alt="Shewi's OP Tweaks" width="300">
+  </h3>
   <i>Art by <a href="https://www.pixiv.net/en/artworks/147625300">Alu</a></i>
 </div>
 <br>
@@ -22,6 +24,6 @@ A couple of hacks for ColorOS 17 I use. Tested on OnePlus 15 build `CPH2747_17.0
 
 - **Active Apps Mod**: add a three-dot button between Edit and Settings in **splitted** Quick Settings to see active apps.
 
-## Build and change the icon
+## Build
 
 Run `python build.py` from this folder with JDK 17+, Android SDK Platform 35, and Android Build Tools 36.0.0. The output is `dist/ShewisOPTweaks.apk`. Keep `CustomMaterialYou/.build/editor-signing.p12` to sign future updates.
