@@ -1,2 +1,21 @@
-/dist/
+# Android build output and local signing keys
+.build/
+dist/
+*.apk
+*.idsig
+*.jks
+*.keystore
+*.p12
+local.properties
+
+# Python caches and virtual environments
 __pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+
+# OS files
+.DS_Store
+Desktop.ini
+Thumbs.db

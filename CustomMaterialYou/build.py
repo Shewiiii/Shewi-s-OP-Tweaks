@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parent
 PROJECT = ROOT.parent
 APP = ROOT / "app"
 PILL_KILLER = PROJECT / "PillKiller"
+ACTIVE_APPS_MOD = PROJECT / "ActiveAppsMod"
 BUILD = ROOT / ".build"
 DIST = PROJECT / "dist"
 SDK_VERSION = "android-35"
@@ -88,6 +89,7 @@ def prepare_resources(work: Path) -> Path:
     resources = work / "res"
     shutil.copytree(APP / "res", resources)
     shutil.copytree(PILL_KILLER / "app" / "res", resources, dirs_exist_ok=True)
+    shutil.copytree(ACTIVE_APPS_MOD / "app" / "res", resources, dirs_exist_ok=True)
     icon_dir = resources / "drawable-nodpi"
     icon_dir.mkdir(exist_ok=True)
     (icon_dir / "launcher_source.png").write_bytes(icon)
@@ -116,6 +118,7 @@ def build_apk(sdk: Path, work: Path) -> Path:
 
     sources = sorted((APP / "src").rglob("*.java"))
     sources.extend(sorted((PILL_KILLER / "app" / "src").rglob("*.java")))
+    sources.extend(sorted((ACTIVE_APPS_MOD / "app" / "src").rglob("*.java")))
     run(
         "javac", "--release", "17", "-encoding", "UTF-8", "-classpath",
         os.pathsep.join(map(str, (android, api))), "-d", classes, *sources,

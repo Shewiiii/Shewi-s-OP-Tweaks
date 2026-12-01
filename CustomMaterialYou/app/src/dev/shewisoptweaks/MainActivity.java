@@ -53,6 +53,9 @@ public final class MainActivity extends Activity {
     private LinearLayout content;
     private TextView status;
     private Switch syncIcons;
+    private Switch disableDiscover;
+    private Switch enableShelf;
+    private boolean shelfUpdating;
     private LinearLayout colorRows;
     private int surface;
     private int container;
@@ -146,44 +149,119 @@ public final class MainActivity extends Activity {
         status.setPadding(dp(2), dp(12), 0, 0);
         content.addView(status);
         addLockScreenSection();
+        addShelfSection();
+        addActiveAppsSection();
         showCurrentMode();
         importPreviousPalette();
     }
 
     private void addLockScreenSection() {
-        heading("Pill Killer");
-        boolean supported = LockScreenSettings.supportsDevice();
+        var card = settingsCard("Pill Killer");
+        addSystemUiSwitch(card, "Swipe down to expand notifications", LockScreenSettings.KEY,
+                "Swipe down on the pill to show the cards. Enable this app for System UI in Vector and restart once.");
+    }
+
+    private void addActiveAppsSection() {
+        var card = settingsCard("Active Apps Mod");
+        addSystemUiSwitch(card, "Show Active Apps in split Quick Settings", SystemUiSettings.ACTIVE_APPS_KEY,
+                "Tap the grid icon beside Edit in split Quick Settings. Uses the System UI scope in Vector.");
+    }
+
+    private void addShelfSection() {
+        var card = settingsCard("Shelf Mod");
+        disableDiscover = settingsSwitch("Disable Google Discover");
+        enableShelf = settingsSwitch("Use OnePlus Shelf");
+        card.addView(disableDiscover);
+        card.addView(enableShelf);
+        card.addView(text("Disable Google Discover to use Shelf. Turning Shelf off restores Discover.", 14, supporting));
+
+        disableDiscover.setOnClickListener(view -> updateShelfMode(disableDiscover.isChecked()
+                ? ShelfSettings.Mode.DISABLED : ShelfSettings.Mode.DISCOVER));
+        enableShelf.setOnClickListener(view -> updateShelfMode(enableShelf.isChecked()
+                ? ShelfSettings.Mode.SHELF : ShelfSettings.Mode.DISCOVER));
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (!shelfUpdating) {
+            showShelfMode(ShelfSettings.currentMode(getContentResolver()));
+        }
+    }
+
+    private void updateShelfMode(ShelfSettings.Mode mode) {
+        shelfUpdating = true;
+        showShelfMode(mode);
+        new Thread(() -> {
+            String error = null;
+            try {
+                ShelfSettings.apply(getContentResolver(), mode);
+            } catch (Exception failure) {
+                error = message(failure);
+            }
+
+            var actual = ShelfSettings.currentMode(getContentResolver());
+            String result = error;
+            runOnUiThread(() -> {
+                if (!isDestroyed()) {
+                    shelfUpdating = false;
+                    showShelfMode(actual);
+                }
+                if (result != null) {
+                    Toast.makeText(getApplicationContext(), result, Toast.LENGTH_LONG).show();
+                }
+            });
+        }, "shelf-setting").start();
+    }
+
+    private void showShelfMode(ShelfSettings.Mode mode) {
+        boolean discoverDisabled = mode != ShelfSettings.Mode.DISCOVER;
+        disableDiscover.setChecked(discoverDisabled);
+        disableDiscover.setEnabled(!shelfUpdating);
+        enableShelf.setChecked(mode == ShelfSettings.Mode.SHELF);
+        enableShelf.setEnabled(!shelfUpdating && discoverDisabled);
+        enableShelf.setAlpha(discoverDisabled ? 1f : 0.45f);
+    }
+
+    private LinearLayout settingsCard(String title) {
+        heading(title);
         var card = column();
         card.setBackground(shape(container, 22));
         card.setPadding(dp(12), dp(4), dp(12), dp(12));
         content.addView(card);
+        return card;
+    }
 
+    private Switch settingsSwitch(String label) {
         var toggle = new Switch(this);
-        toggle.setText("Swipe down to expand notifications");
+        toggle.setText(label);
         toggle.setTextColor(foreground);
         toggle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         toggle.setMinHeight(dp(52));
-        toggle.setChecked(supported && LockScreenSettings.isEnabled(this));
-        toggle.setEnabled(supported);
-        toggle.setOnClickListener(view -> updateLockScreenSwitch(toggle));
-        card.addView(toggle);
-
-        String help = supported
-            ? "Swipe down on the pill to show the cards. Enable this app for System UI in Vector and restart once."
-            : "Available on OnePlus 15 running CPH2747_17.0.0.102(EX01).";
-        card.addView(text(help, 14, supporting));
+        return toggle;
     }
 
-    private void updateLockScreenSwitch(Switch toggle) {
+    private void addSystemUiSwitch(LinearLayout card, String label, String key, String help) {
+        boolean supported = SystemUiSettings.supportsDevice();
+        var toggle = settingsSwitch(label);
+        toggle.setChecked(supported && SystemUiSettings.isEnabled(this, key));
+        toggle.setEnabled(supported);
+        toggle.setOnClickListener(view -> updateSystemUiSwitch(toggle, key));
+        card.addView(toggle);
+        card.addView(text(supported ? help : "Available on OnePlus 15 running CPH2747_17.0.0.102(EX01).",
+                14, supporting));
+    }
+
+    private void updateSystemUiSwitch(Switch toggle, String key) {
         boolean enabled = toggle.isChecked();
         toggle.setEnabled(false);
         new Thread(() -> {
             String error = null;
             try {
-                RootPalette.runCommand("/system/bin/settings put global " + LockScreenSettings.KEY
+                RootPalette.runCommand("/system/bin/settings put global " + key
                     + (enabled ? " 1" : " 0"));
-                if (LockScreenSettings.isEnabled(this) != enabled) {
-                    error = "Could not save the lock-screen gesture setting.";
+                if (SystemUiSettings.isEnabled(this, key) != enabled) {
+                    error = "Could not save this System UI setting.";
                 }
             } catch (Exception failure) {
                 error = message(failure);
@@ -192,14 +270,14 @@ public final class MainActivity extends Activity {
             String result = error;
             runOnUiThread(() -> {
                 if (!isDestroyed()) {
-                    toggle.setChecked(LockScreenSettings.isEnabled(this));
+                    toggle.setChecked(SystemUiSettings.isEnabled(this, key));
                     toggle.setEnabled(true);
                 }
                 if (result != null) {
                     Toast.makeText(getApplicationContext(), result, Toast.LENGTH_LONG).show();
                 }
             });
-        }, "lock-screen-setting").start();
+        }, "system-ui-setting").start();
     }
 
     private int systemRole(String role, boolean dark) {
