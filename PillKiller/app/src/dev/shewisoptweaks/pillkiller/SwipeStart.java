@@ -5,17 +5,13 @@ record SwipeStart(long downTime, int pointer, float x, float y, float slop) {
         return downTime == eventDownTime && pointer == eventPointer;
     }
 
-    boolean isDownward(float endX, float endY) {
+    boolean isDownward(float endX, float endY, float touchSlop) {
         float distance = endY - y;
-        return isBelowSlop(endY) && distance > Math.abs(endX - x) * 1.25f;
+        return distance >= touchSlop && distance > Math.abs(endX - x);
     }
 
-    boolean isBelowSlop(float endY) {
-        return endY - y >= slop;
-    }
-
-    int previewHeight(float endY, int collapsedHeight, int expandedHeight) {
-        int growth = Math.round(Math.max(0f, endY - y - slop));
-        return collapsedHeight + Math.min(growth, expandedHeight - collapsedHeight);
+    float releaseVelocity(float endY, long eventTime) {
+        long elapsed = eventTime - downTime;
+        return elapsed > 0 ? (endY - y) * 1000f / elapsed : 0f;
     }
 }

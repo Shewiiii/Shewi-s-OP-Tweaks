@@ -1,13 +1,10 @@
 package dev.shewisoptweaks.pillkiller;
 
-import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
-import android.animation.ValueAnimator;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
+import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewConfiguration;
-import android.view.accessibility.AccessibilityNodeInfo;
-import android.view.animation.DecelerateInterpolator;
 
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
@@ -23,13 +20,13 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam;
 public final class LockScreenHook implements IXposedHookLoadPackage {
     private static final String SYSTEM_UI = "com.android.systemui";
     private static final String NOTIFICATION_PACKAGE = SYSTEM_UI + ".statusbar.notification.";
-    private static final String STACK_PACKAGE = NOTIFICATION_PACKAGE + "stack.";
+    private static final int KEYGUARD = 1;
+    private static final int SHADE_LOCKED = 2;
     private static final String CANCELLED_DISPATCH = "pill_killer.cancelled_dispatch";
 
     private final WeakHashMap<View, CardSwipe> touches = new WeakHashMap<>();
     private boolean loggedRuntimeFailure;
-    private boolean loggedExpansion;
-    private boolean loggedPreview;
+    private boolean loggedPop;
 
     @Override
     public void handleLoadPackage(LoadPackageParam param) {
@@ -40,14 +37,14 @@ public final class LockScreenHook implements IXposedHookLoadPackage {
 
         try {
             install(new FirmwareMethods(param.classLoader));
-            XposedBridge.log("Pill Killer: lock-screen card gesture loaded");
+            XposedBridge.log("Pill Killer: lock-screen pop gesture loaded");
         } catch (Throwable failure) {
             logFailure("card hook installation", failure);
         }
 
         try {
-            new CapsuleGestureHook(param.classLoader).install();
-            XposedBridge.log("Pill Killer: collapsed pill hook loaded");
+            new LockScreenCapsuleHook(param.classLoader).install();
+            XposedBridge.log("Pill Killer: lock-screen capsule hook loaded");
         } catch (Throwable failure) {
             logFailure("pill hook installation", failure);
         }
@@ -58,37 +55,49 @@ public final class LockScreenHook implements IXposedHookLoadPackage {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
                 View window = (View) param.thisObject;
-
+                MotionEvent event = (MotionEvent) param.args[0];
                 try {
-                    trackTouch(firmware, window, (MotionEvent) param.args[0], param);
+                    trackTouch(firmware, window, event, param);
                 } catch (Throwable failure) {
-                    var swipe = touches.remove(window);
-                    if (swipe != null) {
-                        abortPreview(firmware, swipe, failure);
-                    } else {
-                        logRuntimeFailure(failure);
-                    }
+                    failTouch(firmware, window, event.getActionMasked(), failure);
                 }
             }
 
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
                 var cancellation = (DispatchCancellation) param.getObjectExtra(CANCELLED_DISPATCH);
-                if (cancellation != null) {
-                    param.args[0] = cancellation.original();
-                    cancellation.cancel().recycle();
-                    if (!param.hasThrowable()) {
-                        param.setResult(true);
-                        var window = (View) param.thisObject;
-                        var swipe = touches.get(window);
-                        if (swipe == null) {
-                            return;
-                        }
-                        try {
-                            startPreview(firmware, swipe, cancellation.original().getRawY());
-                        } catch (Throwable failure) {
-                            abortPreview(firmware, swipe, failure);
-                        }
+                if (cancellation == null) {
+                    return;
+                }
+
+                MotionEvent event = cancellation.original();
+                param.args[0] = event;
+                cancellation.cancel().recycle();
+                View window = (View) param.thisObject;
+                CardSwipe swipe = touches.get(window);
+                if (swipe == null) {
+                    return;
+                }
+                if (param.hasThrowable()) {
+                    discardTouch(firmware, window, swipe);
+                    return;
+                }
+
+                param.setResult(true);
+                boolean released = event.getActionMasked() == MotionEvent.ACTION_UP;
+                try {
+                    float velocity = swipe.velocity();
+                    if (released) {
+                        // A quick flick can arrive as a press and a release without a move
+                        velocity = Math.max(velocity,
+                                swipe.start.releaseVelocity(event.getRawY(), event.getEventTime()));
+                    }
+                    tryPop(firmware, swipe, event, velocity);
+                } catch (Throwable failure) {
+                    failTouch(firmware, window, event.getActionMasked(), failure);
+                } finally {
+                    if (released) {
+                        discardTouch(firmware, window, swipe);
                     }
                 }
             }
@@ -96,265 +105,169 @@ public final class LockScreenHook implements IXposedHookLoadPackage {
     }
 
     private void trackTouch(FirmwareMethods firmware, View window, MotionEvent event,
-            XC_MethodHook.MethodHookParam param)
-            throws ReflectiveOperationException {
+            XC_MethodHook.MethodHookParam param) throws ReflectiveOperationException {
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
-            CardSwipe previous = touches.remove(window);
-            if (previous != null && previous.settle != null) {
-                previous.settle.end();
-            } else if (previous != null) {
-                stopPreview(firmware, previous, false);
-            }
-            if (event.getPointerCount() != 1 || !LockScreenSettings.isEnabled(window.getContext())) {
-                return;
-            }
-
-            // The window observes the original press before ColorOS intercepts the drag
-            View stack = firmware.notificationStack(window);
-            if (!firmware.isOnKeyguard(stack)) {
-                return;
-            }
-            Object child = firmware.getChildAtRawPosition.invoke(stack, event.getRawX(), event.getRawY());
-            if (firmware.rowClass.isInstance(child) && ((View) child).isShown()) {
-                float slop = ViewConfiguration.get(window.getContext()).getScaledTouchSlop() * 1.5f;
-                var start = new SwipeStart(
-                        event.getDownTime(), event.getPointerId(0), event.getRawX(), event.getRawY(), slop);
-                touches.put(window, new CardSwipe(stack, (View) child, start));
-            }
+            beginTouch(firmware, window, event);
             return;
         }
 
         CardSwipe swipe = touches.get(window);
-        if (swipe == null || swipe.settle != null) {
+        if (swipe == null) {
             return;
         }
 
+        boolean terminal = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL;
+        boolean singleTouch = event.getPointerCount() == 1
+                && swipe.start.matches(event.getDownTime(), event.getPointerId(0));
         if (swipe.claimed) {
             param.setResult(true);
-            boolean singleTouch = event.getPointerCount() == 1
-                    && swipe.start.matches(event.getDownTime(), event.getPointerId(0));
             if (!singleTouch || action == MotionEvent.ACTION_CANCEL) {
-                swipe.cancelled = true;
-                stopPreview(firmware, swipe, false);
+                swipe.stopTracking();
+            } else if (action == MotionEvent.ACTION_MOVE && swipe.tracker != null) {
+                swipe.tracker.addMovement(event);
+                tryPop(firmware, swipe, event, swipe.velocity());
             }
-            if (!swipe.cancelled && action == MotionEvent.ACTION_MOVE && swipe.previewing) {
-                if (canExpandCard(firmware, swipe)) {
-                    if (isGroupSummary(firmware, swipe.row.get())) {
-                        stopPreview(firmware, swipe, false);
-                    } else {
-                        updatePreview(firmware, swipe, event.getRawY());
-                    }
-                } else {
-                    swipe.cancelled = true;
-                    stopPreview(firmware, swipe, false);
-                }
-            }
-            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                boolean commit = action == MotionEvent.ACTION_UP && !swipe.cancelled
-                        && swipe.start.isBelowSlop(event.getRawY()) && canExpandCard(firmware, swipe);
-                if (commit && swipe.previewing && !isGroupSummary(firmware, swipe.row.get())) {
-                    settlePreview(firmware, window, swipe);
-                } else {
-                    stopPreview(firmware, swipe, false);
-                    if (commit) {
-                        expandCard(swipe.row.get());
-                    }
-                    touches.remove(window);
-                }
+
+            if (terminal) {
+                discardTouch(firmware, window, swipe);
             }
             return;
         }
 
-        if (action != MotionEvent.ACTION_MOVE || event.getPointerCount() != 1
-                || !swipe.start.matches(event.getDownTime(), event.getPointerId(0))) {
-            touches.remove(window);
+        if (!singleTouch || (action != MotionEvent.ACTION_MOVE && action != MotionEvent.ACTION_UP)) {
+            discardTouch(firmware, window, swipe);
             return;
         }
 
         float x = event.getRawX();
         float y = event.getRawY();
-        if (swipe.start.isDownward(x, y) && canExpandFrom(firmware, swipe)) {
-            // Cancel ColorOS's drag before taking over the notification height
-            MotionEvent cancel = MotionEvent.obtain(event);
-            cancel.setAction(MotionEvent.ACTION_CANCEL);
-            param.setObjectExtra(CANCELLED_DISPATCH, new DispatchCancellation(event, cancel));
-            param.args[0] = cancel;
-            swipe.claimed = true;
-        } else if (Math.abs(x - swipe.start.x()) >= swipe.start.slop()
-                || swipe.start.y() - y >= swipe.start.slop()) {
-            touches.remove(window);
+        float slop = swipe.start.slop();
+        if (event.getClassification() == MotionEvent.CLASSIFICATION_AMBIGUOUS_GESTURE) {
+            slop *= swipe.ambiguousSlopMultiplier;
+        }
+
+        if (!swipe.start.isDownward(x, y, slop)) {
+            if (terminal || Math.abs(x - swipe.start.x()) >= slop || swipe.start.y() - y >= slop) {
+                discardTouch(firmware, window, swipe);
+            } else {
+                swipe.tracker.addMovement(event);
+            }
+            return;
+        }
+        if (!canExpandCard(firmware, swipe)) {
+            discardTouch(firmware, window, swipe);
+            return;
+        }
+
+        swipe.tracker.addMovement(event);
+        swipe.anchorY = terminal ? swipe.start.y() : y;
+        // Claim the pull before the lock screen converts it into a list or capsule transition
+        MotionEvent cancel = MotionEvent.obtain(event);
+        cancel.setAction(MotionEvent.ACTION_CANCEL);
+        param.setObjectExtra(CANCELLED_DISPATCH, new DispatchCancellation(event, cancel));
+        param.args[0] = cancel;
+        swipe.claimed = true;
+    }
+
+    private void beginTouch(FirmwareMethods firmware, View window, MotionEvent event)
+            throws ReflectiveOperationException {
+        CardSwipe previous = touches.get(window);
+        if (previous != null) {
+            discardTouch(firmware, window, previous);
+        }
+        if (event.getPointerCount() != 1 || !LockScreenSettings.isEnabled(window.getContext())) {
+            return;
+        }
+
+        View stack = firmware.notificationStack(window);
+        int state = firmware.statusBarState(stack);
+        // The tray gives scrolling priority when its list is away from the top
+        if (!isLockScreenList(state)
+                || (state == SHADE_LOCKED && (int) firmware.getOwnScrollY.invoke(stack) != 0)) {
+            return;
+        }
+
+        Object child = firmware.getChildAtRawPosition.invoke(stack, event.getRawX(), event.getRawY());
+        if (firmware.rowClass.isInstance(child) && ((View) child).isShown()) {
+            ViewConfiguration config = ViewConfiguration.get(window.getContext());
+            var start = new SwipeStart(event.getDownTime(), event.getPointerId(0),
+                    event.getRawX(), event.getRawY(), config.getScaledTouchSlop());
+            var swipe = new CardSwipe(stack, (View) child, start, config.getScaledAmbiguousGestureMultiplier());
+            swipe.tracker.addMovement(event);
+            touches.put(window, swipe);
         }
     }
 
-    private static boolean canExpandFrom(FirmwareMethods firmware, CardSwipe swipe)
+    private void tryPop(FirmwareMethods firmware, CardSwipe swipe, MotionEvent event, float velocity)
             throws ReflectiveOperationException {
+        if (!canExpandCard(firmware, swipe)) {
+            swipe.stopTracking();
+            return;
+        }
+
+        // Let ColorOS decide when to pop and run its usual row expansion animation
+        if (event.getRawY() < swipe.anchorY
+                || !swipe.start.isDownward(event.getRawX(), event.getRawY(), swipe.start.slop())) {
+            return;
+        }
+
         View row = swipe.row.get();
-        return row != null && row.isAttachedToWindow() && row.isShown()
-                && firmware.isOnKeyguard(swipe.stack.get())
-                && LockScreenSettings.isEnabled(row.getContext())
-                && !(boolean) firmware.areGutsExposed.invoke(row);
+        View stack = swipe.stack.get();
+        swipe.group = (boolean) firmware.isSummaryWithChildren.invoke(row);
+        if (firmware.pop(stack, row, event, swipe, velocity)) {
+            swipe.popped = true;
+            swipe.stopTracking();
+            stack.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            if (!loggedPop) {
+                loggedPop = true;
+                XposedBridge.log("Pill Killer: used the native tray pop on the lock screen");
+            }
+        }
     }
 
     private static boolean canExpandCard(FirmwareMethods firmware, CardSwipe swipe)
             throws ReflectiveOperationException {
         View row = swipe.row.get();
-        return row != null && canExpandFrom(firmware, swipe)
+        return row != null && row.isAttachedToWindow() && row.isShown()
+                && isLockScreenList(firmware.statusBarState(swipe.stack.get()))
+                && LockScreenSettings.isEnabled(row.getContext())
+                && !(boolean) firmware.areGutsExposed.invoke(row)
                 && !firmware.showingPublic.getBoolean(row)
                 && !(boolean) firmware.shouldShowPublic.invoke(row)
                 && (boolean) firmware.isContentExpandable.invoke(row)
-                && !(boolean) firmware.isShowingExpanded.invoke(row)
-                && !(boolean) firmware.shouldSkipExpand.invoke(firmware.rowExtension.get(row));
+                && !(boolean) firmware.isShowingExpanded.invoke(row);
     }
 
-    private static boolean isGroupSummary(FirmwareMethods firmware, View row)
-            throws ReflectiveOperationException {
-        return (boolean) firmware.isSummaryWithChildren.invoke(row);
+    private static boolean isLockScreenList(int state) {
+        // The full-screen Show less view uses SHADE_LOCKED on this firmware
+        return state == KEYGUARD || state == SHADE_LOCKED;
     }
 
-    private void startPreview(FirmwareMethods firmware, CardSwipe swipe, float y)
-            throws ReflectiveOperationException {
-        if (!canExpandCard(firmware, swipe)) {
+    private void discardTouch(FirmwareMethods firmware, View window, CardSwipe swipe) {
+        if (!touches.remove(window, swipe)) {
             return;
         }
 
+        swipe.stopTracking();
         View row = swipe.row.get();
-        // The group preview propagates drag state to every child and leaves their content hidden
-        // The native expand action opens the group without touching the child drag state
-        if (isGroupSummary(firmware, row)) {
-            return;
-        }
-
-        swipe.collapsedHeight = (int) firmware.getActualHeight.invoke(row);
-        swipe.expandedHeight = (int) firmware.getMaxContentHeight.invoke(row);
-        if (swipe.collapsedHeight <= 0 || swipe.expandedHeight <= swipe.collapsedHeight
-                || firmware.swipingToExpand.getBoolean(row)) {
-            return;
-        }
-
-        Object layout = firmware.getShowingLayout.invoke(row);
-        int visibleType = firmware.visibleType.getInt(layout);
-        swipe.clipToActualHeight = firmware.clipToActualHeight.getBoolean(row);
-        swipe.previewing = true;
-        firmware.setUserSwipingToExpand.invoke(row, true);
-        // ColorOS can recalculate the start as expanded before the first height update
-        // Start from the layout the user was actually looking at
-        firmware.transformationStartType.setInt(layout, visibleType);
-        firmware.setClipToActualHeight.invoke(row, true);
-        updatePreview(firmware, swipe, y);
-    }
-
-    private void updatePreview(FirmwareMethods firmware, CardSwipe swipe, float y)
-            throws ReflectiveOperationException {
-        View row = swipe.row.get();
-        int height = swipe.start.previewHeight(y, swipe.collapsedHeight, swipe.expandedHeight);
-        firmware.setActualHeight.invoke(row, height, true);
-        if (height > swipe.collapsedHeight && !loggedPreview) {
-            loggedPreview = true;
-            XposedBridge.log("Pill Killer: previewing a lock-screen notification during drag");
-        }
-    }
-
-    private void settlePreview(FirmwareMethods firmware, View window, CardSwipe swipe)
-            throws ReflectiveOperationException {
-        View row = swipe.row.get();
-        int height = (int) firmware.getActualHeight.invoke(row);
-        if (height >= swipe.expandedHeight) {
-            commitPreview(firmware, swipe);
-            touches.remove(window);
-            return;
-        }
-
-        int remaining = swipe.expandedHeight - height;
-        int range = swipe.expandedHeight - swipe.collapsedHeight;
-        var settle = ValueAnimator.ofInt(height, swipe.expandedHeight);
-        settle.setDuration(Math.max(80, Math.round(180f * remaining / range)));
-        settle.setInterpolator(new DecelerateInterpolator());
-        swipe.settle = settle;
-        settle.addUpdateListener(animation -> {
+        if (swipe.popped && swipe.group && row != null) {
             try {
-                if (!canExpandCard(firmware, swipe) || isGroupSummary(firmware, row)) {
-                    animation.cancel();
-                    return;
-                }
-                firmware.setActualHeight.invoke(row, (int) animation.getAnimatedValue(), true);
-            } catch (Throwable failure) {
-                abortPreview(firmware, swipe, failure);
-                animation.cancel();
-            }
-        });
-        settle.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationCancel(Animator animation) {
-                swipe.cancelled = true;
-            }
-
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                swipe.settle = null;
-                touches.remove(window, swipe);
-                try {
-                    if (!swipe.cancelled && canExpandCard(firmware, swipe) && !isGroupSummary(firmware, row)) {
-                        commitPreview(firmware, swipe);
-                    } else {
-                        stopPreview(firmware, swipe, false);
-                    }
-                } catch (Throwable failure) {
-                    abortPreview(firmware, swipe, failure);
-                }
-            }
-        });
-        settle.start();
-    }
-
-    private void commitPreview(FirmwareMethods firmware, CardSwipe swipe)
-            throws ReflectiveOperationException {
-        View row = swipe.row.get();
-        boolean expanded = false;
-        try {
-            // Commit before clearing the drag state so ColorOS keeps the visible expanded content
-            expandCard(row);
-            expanded = (boolean) firmware.isShowingExpanded.invoke(row);
-        } finally {
-            stopPreview(firmware, swipe, expanded);
-        }
-    }
-
-    private static void stopPreview(FirmwareMethods firmware, CardSwipe swipe, boolean commit)
-            throws ReflectiveOperationException {
-        View row = swipe.row.get();
-        if (row == null || !swipe.previewing) {
-            return;
-        }
-
-        swipe.previewing = false;
-        try {
-            if (!commit || isGroupSummary(firmware, row)) {
-                firmware.setActualHeight.invoke(row, swipe.collapsedHeight, true);
-            }
-        } finally {
-            try {
-                firmware.setUserSwipingToExpand.invoke(row, false);
-            } finally {
-                firmware.setClipToActualHeight.invoke(row, swipe.clipToActualHeight);
+                // The native handler can wait for an UP that this window hook consumes
+                firmware.releaseSpotlight.invoke(firmware.spotlight, row, false);
+            } catch (ReflectiveOperationException failure) {
+                logRuntimeFailure(failure);
             }
         }
     }
 
-    private void expandCard(View row) {
-        boolean expanded = row.performAccessibilityAction(AccessibilityNodeInfo.ACTION_EXPAND, null);
-        if (expanded && !loggedExpansion) {
-            loggedExpansion = true;
-            XposedBridge.log("Pill Killer: expanded a lock-screen notification card");
-        }
-    }
-
-    private void abortPreview(FirmwareMethods firmware, CardSwipe swipe, Throwable failure) {
-        swipe.cancelled = true;
-        try {
-            stopPreview(firmware, swipe, false);
-        } catch (Throwable cleanupFailure) {
-            failure.addSuppressed(cleanupFailure);
+    private void failTouch(FirmwareMethods firmware, View window, int action, Throwable failure) {
+        CardSwipe swipe = touches.get(window);
+        if (swipe != null) {
+            swipe.stopTracking();
+            if (!swipe.claimed || action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                discardTouch(firmware, window, swipe);
+            }
         }
         logRuntimeFailure(failure);
     }
@@ -390,18 +303,30 @@ public final class LockScreenHook implements IXposedHookLoadPackage {
         final WeakReference<View> stack;
         final WeakReference<View> row;
         final SwipeStart start;
+        final float ambiguousSlopMultiplier;
+        VelocityTracker tracker = VelocityTracker.obtain();
+        float anchorY;
         boolean claimed;
-        boolean cancelled;
-        boolean previewing;
-        ValueAnimator settle;
-        boolean clipToActualHeight;
-        int collapsedHeight;
-        int expandedHeight;
+        boolean group;
+        boolean popped;
 
-        CardSwipe(View stack, View row, SwipeStart start) {
+        CardSwipe(View stack, View row, SwipeStart start, float ambiguousSlopMultiplier) {
             this.stack = new WeakReference<>(stack);
             this.row = new WeakReference<>(row);
             this.start = start;
+            this.ambiguousSlopMultiplier = ambiguousSlopMultiplier;
+        }
+
+        float velocity() {
+            tracker.computeCurrentVelocity(1000);
+            return tracker.getYVelocity(start.pointer());
+        }
+
+        void stopTracking() {
+            if (tracker != null) {
+                tracker.recycle();
+                tracker = null;
+            }
         }
     }
 
@@ -409,58 +334,66 @@ public final class LockScreenHook implements IXposedHookLoadPackage {
         final Class<?> rowClass;
         final Class<?> stackClass;
         final Method dispatchTouch;
-        final Method isOnKeyguard;
+        final Method getOwnScrollY;
         final Method getChildAtRawPosition;
         final Method shouldShowPublic;
         final Method areGutsExposed;
         final Method isContentExpandable;
         final Method isShowingExpanded;
         final Method isSummaryWithChildren;
-        final Method shouldSkipExpand;
-        final Method getShowingLayout;
-        final Method getActualHeight;
-        final Method getMaxContentHeight;
-        final Method setActualHeight;
-        final Method setUserSwipingToExpand;
-        final Method setClipToActualHeight;
-        final Field visibleType;
-        final Field transformationStartType;
-        final Field swipingToExpand;
-        final Field clipToActualHeight;
         final Field showingPublic;
         final Field ambientState;
-        final Field rowExtension;
+        final Field statusBarState;
+        final Field expandHelper;
+        final Field expandHelperExtension;
+        final Field expandTriggered;
+        final Method triggerExpand;
+        final Object spotlight;
+        final Method releaseSpotlight;
 
         FirmwareMethods(ClassLoader loader) throws ReflectiveOperationException {
             Class<?> window = loader.loadClass(SYSTEM_UI + ".shade.NotificationShadeWindowView");
-            Class<?> rowExtensionImpl = loader.loadClass(
-                    "com.oplus.systemui.statusbar.notification.row.OplusExpandableNotificationRowExImpl");
-            stackClass = loader.loadClass(STACK_PACKAGE + "NotificationStackScrollLayout");
+            stackClass = loader.loadClass(NOTIFICATION_PACKAGE + "stack.NotificationStackScrollLayout");
             rowClass = loader.loadClass(NOTIFICATION_PACKAGE + "row.ExpandableNotificationRow");
             Class<?> expandableView = loader.loadClass(NOTIFICATION_PACKAGE + "row.ExpandableView");
-            ambientState = field(stackClass, "mAmbientState");
-            rowExtension = field(rowClass, "mRowEx");
-            swipingToExpand = field(rowClass, "mIsUserSwipingToExpandRow");
-            clipToActualHeight = field(expandableView, "mClipToActualHeight");
-            showingPublic = field(rowClass, "mShowingPublic");
             dispatchTouch = method(window, "dispatchTouchEvent", MotionEvent.class);
-            isOnKeyguard = method(ambientState.getType(), "isOnKeyguard");
+            ambientState = field(stackClass, "mAmbientState");
+            statusBarState = field(ambientState.getType(), "mStatusBarState");
+            getOwnScrollY = method(stackClass, "getOwnScrollY");
             getChildAtRawPosition = method(stackClass, "getChildAtRawPosition", float.class, float.class);
+            showingPublic = field(rowClass, "mShowingPublic");
             shouldShowPublic = method(rowClass, "shouldShowPublic");
             areGutsExposed = method(rowClass, "areGutsExposed");
             isContentExpandable = method(rowClass, "isContentExpandable");
             isShowingExpanded = method(rowClass, "isShowingExpanded");
             isSummaryWithChildren = method(rowClass, "isSummaryWithChildren");
-            getShowingLayout = method(rowClass, "getShowingLayout");
-            Class<?> contentView = getShowingLayout.getReturnType();
-            visibleType = field(contentView, "mVisibleType");
-            transformationStartType = field(contentView, "mTransformationStartVisibleType");
-            getActualHeight = method(expandableView, "getActualHeight");
-            getMaxContentHeight = method(rowClass, "getMaxContentHeight");
-            setActualHeight = method(rowClass, "setActualHeight", int.class, boolean.class);
-            setUserSwipingToExpand = method(rowClass, "setUserSwipingToExpandRow", boolean.class);
-            setClipToActualHeight = method(rowClass, "setClipToActualHeight", boolean.class);
-            shouldSkipExpand = method(rowExtensionImpl, "shouldSkipExpandBtnOnClick");
+
+            expandHelper = field(stackClass, "mExpandHelper");
+            expandHelperExtension = field(expandHelper.getType(), "mExt");
+            Class<?> extension = loader.loadClass("com.oplus.systemui.OplusExpandHelperExImpl");
+            expandTriggered = field(extension, "expandTriggeredFlag");
+            triggerExpand = method(extension, "triggerExpand", expandableView, MotionEvent.class,
+                    float.class, float.class, float.class, String.class);
+
+            Class<?> delegate = loader.loadClass(
+                    "com.oplus.systemui.notification.material.NotificationSpotLightDelegate");
+            Field companion = field(delegate, "Companion");
+            spotlight = companion.get(null);
+            releaseSpotlight = method(companion.getType(), "suppressUntilPointerUp", View.class, boolean.class);
+        }
+
+        boolean pop(View stack, View row, MotionEvent event, CardSwipe swipe, float velocity)
+                throws ReflectiveOperationException {
+            Object extension = expandHelperExtension.get(expandHelper.get(stack));
+            boolean previous = expandTriggered.getBoolean(extension);
+            try {
+                expandTriggered.setBoolean(extension, false);
+                triggerExpand.invoke(extension, row, event, swipe.start.x(), swipe.anchorY, velocity, "blinds_drag");
+                return expandTriggered.getBoolean(extension);
+            } finally {
+                // The stock shade owns this flag for its own touch streams
+                expandTriggered.setBoolean(extension, previous);
+            }
         }
 
         View notificationStack(View window) {
@@ -469,8 +402,8 @@ public final class LockScreenHook implements IXposedHookLoadPackage {
             return stackClass.isInstance(candidate) ? candidate : null;
         }
 
-        boolean isOnKeyguard(View stack) throws ReflectiveOperationException {
-            return stack != null && (boolean) isOnKeyguard.invoke(ambientState.get(stack));
+        int statusBarState(View stack) throws ReflectiveOperationException {
+            return stack == null ? -1 : statusBarState.getInt(ambientState.get(stack));
         }
     }
 }

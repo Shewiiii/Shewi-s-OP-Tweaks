@@ -18,7 +18,7 @@ A couple of hacks for ColorOS 17 I use. Tested on OnePlus 15 build `CPH2747_17.0
 
 - **Custom Material You**: follow the wallpaper's color palette (default behavior), pin the current palette seed (particularly useful if you use animated wallpapers and Material You is broken), use a custom palette from an image, or manually edit colors.
 
-- **Pill Killer**: for normal notifications (ie. not media players or Maps), get rid of that stupid pill on the lock screen, and restore the default swipe down to reveal notification content behavior. Still a bit bugged but functional.
+- **Pill Killer**: get rid of that stupid pill on the lock screen, and restore the default swipe down to reveal notification content behavior.
 
 - **Shelf Mod**: Disable Google Discover on the home screen, and replace it by the Shelf if desired. Credit: [4U Tech](https://www.youtube.com/watch?v=YZWVgWuwLDg)
 

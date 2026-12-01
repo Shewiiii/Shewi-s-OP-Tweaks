@@ -200,7 +200,7 @@ public final class MainActivity extends Activity {
     private void addLockScreenSection() {
         var card = settingsCard("Pill Killer");
         addSystemUiSwitch(card, "Swipe down to expand notifications", LockScreenSettings.KEY,
-                "Swipe down on the pill to show the cards. Enable this app for System UI in Vector and restart once.");
+                "Enable this app for System UI in Vector and restart once.");
     }
 
     private void addActiveAppsSection() {
