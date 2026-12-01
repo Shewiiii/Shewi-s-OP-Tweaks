@@ -51,6 +51,7 @@ public final class MainActivity extends Activity {
     private final View[] swatches = new View[LABELS.length];
     private final List<Button> actions = new ArrayList<>();
     private SharedPreferences drafts;
+    private ScrollView scroll;
     private LinearLayout content;
     private TextView status;
     private Switch syncIcons;
@@ -59,6 +60,8 @@ public final class MainActivity extends Activity {
     private boolean shelfUpdating;
     private boolean editorDirty;
     private boolean paletteApplying;
+    private boolean busy;
+    private boolean paletteAppearanceChanged;
     private LinearLayout colorRows;
     private int surface;
     private int container;
@@ -74,6 +77,24 @@ public final class MainActivity extends Activity {
         super.onCreate(saved);
         drafts = getSharedPreferences("palette", MODE_PRIVATE);
 
+        scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setOnApplyWindowInsetsListener((view, insets) -> {
+            var bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            var keyboard = insets.getInsets(WindowInsets.Type.ime());
+            view.setPadding(bars.left, bars.top, bars.right, Math.max(bars.bottom, keyboard.bottom));
+            return insets;
+        });
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+
+        setContentView(scroll);
+        String[] savedColors = saved == null ? null : saved.getStringArray(EDITOR_COLORS);
+        renderContent(savedColors);
+        showCurrentMode();
+        importPreviousPalette();
+    }
+
+    private void renderContent(String[] savedColors) {
         boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
             == Configuration.UI_MODE_NIGHT_YES;
         surface = systemRole("surface", dark);
@@ -85,17 +106,9 @@ public final class MainActivity extends Activity {
         primary = systemRole("primary", dark);
         onPrimary = systemRole("on_primary", dark);
 
-        var scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
+        actions.clear();
         scroll.setBackgroundColor(surface);
-        scroll.setOnApplyWindowInsetsListener((view, insets) -> {
-            var bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            var keyboard = insets.getInsets(WindowInsets.Type.ime());
-            view.setPadding(bars.left, bars.top, bars.right, Math.max(bars.bottom, keyboard.bottom));
-            return insets;
-        });
-        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-
+        scroll.removeAllViews();
         var center = new FrameLayout(this);
         content = column();
         content.setPadding(dp(20), dp(20), dp(20), dp(24));
@@ -103,7 +116,6 @@ public final class MainActivity extends Activity {
         int width = Math.min(dp(560), getResources().getDisplayMetrics().widthPixels);
         center.addView(content, new FrameLayout.LayoutParams(width, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         scroll.addView(center);
-        setContentView(scroll);
 
         var title = text(getApplicationInfo().loadLabel(getPackageManager()).toString(), 30, foreground);
         title.setAccessibilityHeading(true);
@@ -121,7 +133,6 @@ public final class MainActivity extends Activity {
         colorRows.setBackground(shape(container, 22));
         colorRows.setPadding(dp(12), dp(6), dp(12), dp(6));
         content.addView(colorRows);
-        String[] savedColors = saved == null ? null : saved.getStringArray(EDITOR_COLORS);
         for (int i = 0; i < fields.length; i++) {
             addColorField(i, savedColors == null ? PaletteColors.hex(systemAccent(i)) : savedColors[i]);
         }
@@ -156,8 +167,34 @@ public final class MainActivity extends Activity {
         addLockScreenSection();
         addShelfSection();
         addActiveAppsSection();
-        showCurrentMode();
-        importPreviousPalette();
+        showShelfMode(ShelfSettings.currentMode(getContentResolver()));
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        paletteAppearanceChanged = true;
+        if (!busy) {
+            refreshPaletteAppearance();
+        }
+    }
+
+    private void refreshPaletteAppearance() {
+        paletteAppearanceChanged = false;
+        int scrollY = scroll.getScrollY();
+        String previousStatus = status.getText().toString();
+        renderContent(editorDirty ? editorColors() : null);
+        setStatus(previousStatus);
+        if (scrollY > 0) {
+            content.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                @Override
+                public void onLayoutChange(View view, int left, int top, int right, int bottom,
+                        int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                    view.removeOnLayoutChangeListener(this);
+                    scroll.post(() -> scroll.scrollTo(0, scrollY));
+                }
+            });
+        }
     }
 
     private void addLockScreenSection() {
@@ -205,12 +242,16 @@ public final class MainActivity extends Activity {
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
         if (editorDirty && !paletteApplying) {
-            var colors = new String[fields.length];
-            for (int i = 0; i < colors.length; i++) {
-                colors[i] = fields[i].getText().toString();
-            }
-            outState.putStringArray(EDITOR_COLORS, colors);
+            outState.putStringArray(EDITOR_COLORS, editorColors());
         }
+    }
+
+    private String[] editorColors() {
+        var colors = new String[fields.length];
+        for (int i = 0; i < colors.length; i++) {
+            colors[i] = fields[i].getText().toString();
+        }
+        return colors;
     }
 
     private void updateShelfMode(ShelfSettings.Mode mode) {
@@ -676,6 +717,7 @@ public final class MainActivity extends Activity {
             return;
         }
 
+        this.busy = busy;
         for (Button button : actions) {
             button.setEnabled(!busy);
             button.setAlpha(busy ? 0.55f : 1);
@@ -688,6 +730,9 @@ public final class MainActivity extends Activity {
             swatches[i].setEnabled(!busy);
         }
         setStatus(message);
+        if (!busy && paletteAppearanceChanged) {
+            refreshPaletteAppearance();
+        }
     }
 
     private void setStatus(String message) {

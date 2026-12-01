@@ -1,0 +1,4 @@
+<resources>
+    <!-- CONFIG_ASSETS_PATHS and the ColorOS material color configuration bit -->
+    <integer name="palette_config_changes">0x84000000</integer>
+</resources>
