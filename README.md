@@ -1,7 +1,7 @@
 <div align="center">
-	<img src="icon.png" alt="Shewi's OP Tweaks app icon" width="160" style="border-radius: 24px;">
-	<div style="font-size: 2em; font-weight: bold;">Shewi's OP Tweaks</div>
-	<i>Art by <a href="https://www.pixiv.net/en/artworks/147625300">Alu</a></i>
+  <img src="docs/readme-icon.svg" alt="Shewi's OP Tweaks app icon" width="160">
+  <h1>Shewi's OP Tweaks</h1>
+  <i>Art by <a href="https://www.pixiv.net/en/artworks/147625300">Alu</a></i>
 </div>
 <br>
 
@@ -16,7 +16,7 @@ A couple of hacks for ColorOS 17 I use. Tested on OnePlus 15 build `CPH2747_17.0
 
 - **Custom Material You**: follow the wallpaper's color palette (default behavior), pin the current palette seed (particularly useful if you use animated wallpapers and Material You is broken), use a custom palette from an image, or manually edit colors.
 
-- **Pill Killer**: for normal notifications (ie. not media players), get rid of that stupid pill on the lock screen, and restore the default swipe down to reveal notification content behavior. Still a bit bugged but functional.
+- **Pill Killer**: for normal notifications (ie. not media players or Maps), get rid of that stupid pill on the lock screen, and restore the default swipe down to reveal notification content behavior. Still a bit bugged but functional.
 
 - **Shelf Mod**: Disable Google Discover on the home screen, and replace it by the Shelf if desired. Credit: [4U Tech](https://www.youtube.com/watch?v=YZWVgWuwLDg)
 
