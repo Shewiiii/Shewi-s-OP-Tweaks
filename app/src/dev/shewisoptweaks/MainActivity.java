@@ -184,7 +184,7 @@ public final class MainActivity extends Activity {
         colorRows = column();
         colorRows.setBackground(shape(container, 22));
         colorRows.setPadding(dp(12), dp(6), dp(12), dp(6));
-        
+
         var colorRowsLayout = new LinearLayout.LayoutParams(-1, -2);
         colorRowsLayout.topMargin = dp(12); // Remove this if heading added back
         content.addView(colorRows, colorRowsLayout);
@@ -378,14 +378,14 @@ public final class MainActivity extends Activity {
         card.addView(disableDiscover);
         card.addView(enableShelf);
         card.addView(
-                text("Disable Google Discover to use Shelf. Turning Shelf off restores Discover.", 14, supporting));
+                text("Disable Google Discover to use Shelf.", 14, supporting));
 
         disableDiscover.setOnClickListener(view -> updateShelfMode(disableDiscover.isChecked()
                 ? ShelfSettings.Mode.DISABLED
                 : ShelfSettings.Mode.DISCOVER));
         enableShelf.setOnClickListener(view -> updateShelfMode(enableShelf.isChecked()
                 ? ShelfSettings.Mode.SHELF
-                : ShelfSettings.Mode.DISCOVER));
+                : ShelfSettings.Mode.DISABLED));
     }
 
     @Override
