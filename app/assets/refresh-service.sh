@@ -1,0 +1,75 @@
+#!/system/bin/sh
+MODDIR=${0%/*}
+RUNTIME=/data/local/shewi-op-refresh
+RUN_LOCK=/data/adb/shewi_op_refresh_run.lock
+PEAK=peak_refresh_rate
+
+restore_peak() {
+    [ -f "$RUNTIME/peak" ] || return 0
+    {
+        read -r previous
+        read -r applied
+    } < "$RUNTIME/peak"
+    if [ "$(settings --user 0 get system "$PEAK")" = "$applied" ]; then
+        if [ "$previous" = null ]; then
+            settings --user 0 delete system "$PEAK" >/dev/null || return 1
+        else
+            settings --user 0 put system "$PEAK" "$previous" || return 1
+        fi
+    fi
+    rm -f "$RUNTIME/peak"
+}
+
+if [ "${1:-start}" = stop ]; then
+    [ -d "$RUNTIME" ] || exit 0
+    [ ! -L "$RUNTIME" ] && [ "$(stat -c '%u:%g:%a' "$RUNTIME")" = "0:1000:750" ] || exit 1
+    touch "$RUNTIME/stop" || exit 1
+    exec 9>"$RUN_LOCK" || exit 1
+    tries=0
+    until /system/bin/flock -n 9 9>&9; do
+        tries=$((tries + 1))
+        [ "$tries" -lt 25 ] || exit 1
+        sleep 1
+    done
+    restore_peak
+    exit $?
+fi
+
+tries=0
+until [ "$(getprop sys.boot_completed)" = 1 ]; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 90 ] || exit 0
+    sleep 2
+done
+
+exec 9>"$RUN_LOCK" || exit 1
+/system/bin/flock -n 9 9>&9 || exit 0
+[ ! -L "$RUNTIME" ] || exit 1
+if [ ! -d "$RUNTIME" ]; then
+    mkdir -m 0750 "$RUNTIME" && chown 0:1000 "$RUNTIME" || exit 1
+fi
+[ "$(stat -c '%u:%g:%a' "$RUNTIME")" = "0:1000:750" ] || exit 1
+rm -f "$RUNTIME/stop"
+[ ! -e "$MODDIR/disable" ] && [ ! -e "$MODDIR/remove" ] || exit 0
+
+umask 077
+exec > "$RUNTIME/status" 2>&1
+rate=$(cat "$MODDIR/rate")
+case "$rate" in
+    ''|*[!0-9]*) echo "FRAMERATE_ERROR Invalid display rate."; exit 1 ;;
+esac
+[ "$rate" -gt 120 ] || exit 1
+cp "$MODDIR/worker.jar" "$RUNTIME/worker.jar" &&
+    chown 0:1000 "$RUNTIME/worker.jar" &&
+    chmod 0640 "$RUNTIME/worker.jar" || exit 1
+
+restore_peak || exit 1
+trap 'restore_peak' EXIT
+previous=$(settings --user 0 get system "$PEAK") || exit 1
+if [ "$previous" = null ] || awk -v previous="$previous" -v rate="$rate" 'BEGIN { exit !(previous < rate) }'; then
+    printf '%s\n%s\n' "$previous" "$rate.0" > "$RUNTIME/peak" || exit 1
+    settings --user 0 put system "$PEAK" "$rate.0" || exit 1
+fi
+
+# The root supervisor keeps the launch lock and restores the Android peak on worker exit
+su 1000 -c "CLASSPATH=$RUNTIME/worker.jar /system/bin/app_process /system/bin dev.shewisoptweaks.FramerateCommand $rate.0 $RUNTIME/stop" < /dev/null

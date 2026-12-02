@@ -8,6 +8,7 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Color;
@@ -40,9 +41,11 @@ public final class RefreshRateOverlayService extends Service {
     private static final String LABEL = "Display actual refresh rate";
     private static final String WAITING = "– Hz";
     private static final int NOTICE = 6;
+    private static final long UNLOCK_CHECK_MS = 500;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable timeout = () -> fail("The root manager did not respond.");
+    private final Runnable unlockCheck = this::updateVisibility;
     private final BroadcastReceiver screen = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
@@ -62,8 +65,12 @@ public final class RefreshRateOverlayService extends Service {
         return brand.contains("oneplus") || brand.contains("oppo");
     }
 
+    static SharedPreferences preferences(Context context) {
+        return context.getSharedPreferences("framerate", Context.MODE_PRIVATE);
+    }
+
     static boolean enabled(Context context) {
-        return FramerateService.preferences(context).getBoolean(ENABLED, false);
+        return preferences(context).getBoolean(ENABLED, false);
     }
 
     static void setEnabled(Context context, boolean enabled) {
@@ -71,7 +78,7 @@ public final class RefreshRateOverlayService extends Service {
             return;
         }
 
-        var preferences = FramerateService.preferences(context);
+        var preferences = preferences(context);
         preferences.edit().putBoolean(ENABLED, enabled).apply();
         var intent = new Intent(context, RefreshRateOverlayService.class);
         if (!enabled) {
@@ -188,7 +195,7 @@ public final class RefreshRateOverlayService extends Service {
                                 updateVisibility();
                             }
                         });
-                    } else if (line.matches("[0-9]{1,4}")) {
+                    } else if (line.matches("~?[0-9]{1,4}")) {
                         String value = "0".equals(line) ? WAITING : line + " Hz";
                         main.post(() -> {
                             if (!destroyed && Boolean.TRUE.equals(sampling)) {
@@ -208,6 +215,7 @@ public final class RefreshRateOverlayService extends Service {
     }
 
     private void updateVisibility() {
+        main.removeCallbacks(unlockCheck);
         if (destroyed || badge == null) {
             return;
         }
@@ -216,8 +224,12 @@ public final class RefreshRateOverlayService extends Service {
             return;
         }
 
-        boolean show = getSystemService(PowerManager.class).isInteractive()
-                && !getSystemService(KeyguardManager.class).isKeyguardLocked();
+        boolean interactive = getSystemService(PowerManager.class).isInteractive();
+        boolean show = interactive && !getSystemService(KeyguardManager.class).isKeyguardLocked();
+        if (interactive && !show) {
+            // ColorOS can omit the unlock broadcast for this receiver
+            main.postDelayed(unlockCheck, UNLOCK_CHECK_MS);
+        }
         badge.setVisibility(show ? View.VISIBLE : View.GONE);
         if (ready && !Boolean.valueOf(show).equals(sampling)) {
             try {
@@ -237,7 +249,7 @@ public final class RefreshRateOverlayService extends Service {
     private void fail(String error) {
         if (!destroyed && enabled(this)) {
             Log.w("RefreshRateOverlay", error);
-            FramerateService.preferences(this).edit().putBoolean(ENABLED, false).apply();
+            preferences(this).edit().putBoolean(ENABLED, false).apply();
             Toast.makeText(this, error, Toast.LENGTH_LONG).show();
             stopSelf();
         }
@@ -268,6 +280,7 @@ public final class RefreshRateOverlayService extends Service {
     public void onDestroy() {
         destroyed = true;
         main.removeCallbacks(timeout);
+        main.removeCallbacks(unlockCheck);
         unregisterReceiver(screen);
         if (sampler != null) {
             closeSampler(sampler);

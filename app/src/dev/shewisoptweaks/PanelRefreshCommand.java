@@ -6,12 +6,16 @@ import android.system.StructPollfd;
 import android.view.Display;
 import java.io.FileDescriptor;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashSet;
+import java.util.Set;
 
 public final class PanelRefreshCommand {
     static final String READY = "PANEL_REFRESH_READY";
     static final String ERROR = "PANEL_REFRESH_ERROR ";
-    private static final int SAMPLE_INTERVAL_MS = 250;
+    private static final Path PANEL_RATE = Path.of("/sys/kernel/oplus_display/test_te");
+    private static final int SAMPLE_INTERVAL_MS = 100;
 
     public static void main(String[] args) {
         try {
@@ -26,8 +30,7 @@ public final class PanelRefreshCommand {
     }
 
     private static void sample() throws Exception {
-        FramerateIdleCommand.readPanelRate();
-        var signal = PanelIdleCapabilities.timingSignal();
+        var signal = readTimingSignal();
         var manager = Class.forName("android.hardware.display.DisplayManagerGlobal");
         var displayManager = manager.getMethod("getInstance").invoke(null);
         var displayInfo = manager.getMethod("getDisplayInfo", int.class);
@@ -40,8 +43,8 @@ public final class PanelRefreshCommand {
         var bytes = new byte[32];
 
         boolean running = false;
-        int previous = -1;
-        int shown = -1;
+        String previous = null;
+        String shown = null;
         var adaptiveModes = new HashSet<Integer>();
         System.out.println(READY);
         for (;;) {
@@ -55,8 +58,8 @@ public final class PanelRefreshCommand {
                         running = bytes[i] == '1';
                     }
                 }
-                previous = -1;
-                shown = -1;
+                previous = null;
+                shown = null;
                 adaptiveModes.clear();
                 continue;
             }
@@ -65,17 +68,33 @@ public final class PanelRefreshCommand {
             var mode = info == null ? null : (Display.Mode) displayMode.invoke(info);
             int nominal = mode == null ? 0 : Math.round(mode.getRefreshRate());
             int modeId = mode == null ? -1 : mode.getModeId();
-            int measured = Math.max(0, FramerateIdleCommand.readPanelRate());
+            int measured = signal.variableRates().contains(nominal) ? readMeasuredRate() : 0;
             if (signal.showsAdaptiveTiming(nominal, measured)) {
                 adaptiveModes.add(modeId);
             }
-            int rate = signal.liveRate(nominal, measured, adaptiveModes.contains(modeId));
+            String rate = signal.overlayRate(nominal, measured, adaptiveModes.contains(modeId));
             // Confirm a new reading before redrawing so the badge ignores isolated frame spikes
-            if (rate == previous && rate != shown) {
+            if (rate.equals(previous) && !rate.equals(shown)) {
                 System.out.println(rate);
                 shown = rate;
             }
             previous = rate;
+        }
+    }
+
+    private static PanelIdleCapabilities.TimingSignal readTimingSignal() {
+        try {
+            return PanelIdleCapabilities.timingSignal();
+        } catch (IOException unavailable) {
+            return new PanelIdleCapabilities.TimingSignal(Set.of(), Set.of());
+        }
+    }
+
+    private static int readMeasuredRate() {
+        try {
+            return Integer.parseInt(Files.readString(PANEL_RATE).trim());
+        } catch (IOException | NumberFormatException unavailable) {
+            return 0;
         }
     }
 

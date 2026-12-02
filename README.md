@@ -26,7 +26,9 @@ This is a personnal project and may not have a broad compatibility. The app does
 
 - **Active Apps Mod**: add a three-dot button between Edit and Settings in **splitted** Quick Settings to see active apps.
 
-- **Framerate Unlocker**: let you use your display's max refresh rate system wide while preserving native LTPO.  
+- **Framerate Unlocker**: through a Magisk module, let you use your display's max refresh rate system wide while preserving native LTPO. Attempts to fix MVT's 55 Hz cadence as well, allowing for a stutter free video playback at 30 and 60FPS.  
+It does not solve the poor frame pacing on 50FPS videos, but this is not caused by the unlocker. Forcing max refresh rate would help to mitigate this issue.
+
   By default, ColorOS' LTPO timing table under `/sys/firmware/devicetree/base` may keep the display at around 30Hz (`max/5` it seems) instead of 1Hz even when the screen is still. Thus, if the panel supports 1Hz in that mode and the screen is bright enough, the app lets it idle at 1Hz by overwriting the virtual file `/sys/kernel/oplus_display/min_fps`, or fallback lowest supported step between 30 and 60 Hz.
 
 ## Screenshots

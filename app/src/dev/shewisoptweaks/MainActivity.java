@@ -73,14 +73,10 @@ public final class MainActivity extends Activity {
     private Switch disableDiscover;
     private Switch enableShelf;
     private Switch framerateToggle;
-    private boolean nativeRefreshEnabled;
-    private boolean nativeRefreshBusy;
-    private Switch minimumRefreshToggle;
+    private boolean refreshUnlockEnabled;
+    private boolean refreshUnlockBusy;
     private Switch refreshRateOverlay;
-    private final SharedPreferences.OnSharedPreferenceChangeListener framerateListener = (preferences, key) -> {
-        refreshFramerateToggle();
-        refreshOverlaySwitch();
-    };
+    private final SharedPreferences.OnSharedPreferenceChangeListener overlayListener = (preferences, key) -> refreshOverlaySwitch();
     private Button pinButton;
     private boolean shelfUpdating;
     private boolean editorDirty;
@@ -102,7 +98,7 @@ public final class MainActivity extends Activity {
     public void onCreate(Bundle saved) {
         super.onCreate(saved);
         drafts = getSharedPreferences("palette", MODE_PRIVATE);
-        FramerateService.preferences(this).registerOnSharedPreferenceChangeListener(framerateListener);
+        RefreshRateOverlayService.preferences(this).registerOnSharedPreferenceChangeListener(overlayListener);
 
         scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -117,7 +113,6 @@ public final class MainActivity extends Activity {
         setContentView(scroll);
         String[] savedColors = saved == null ? null : saved.getStringArray(EDITOR_COLORS);
         renderContent(savedColors);
-        FramerateService.restore(this);
         RefreshRateOverlayService.restore(this);
         checkSystemUiSupport();
         showCurrentMode();
@@ -302,57 +297,18 @@ public final class MainActivity extends Activity {
 
     private void addFramerateSection() {
         var card = settingsCard("Framerate Unlocker");
-        var rate = FramerateService.supportedRate(this);
-
-        boolean nativePolicy = NativeRefreshPolicy.supportsPolicy() && rate != null;
-        String label = rate == null ? "Unlock maximum refresh rate"
-                : "Unlock " + (nativePolicy ? 165 : rate.hz()) + "Hz refresh rate";
-        String description;
-        if (rate == null) {
-            description = "No supported display mode above 120 Hz was found.";
-        } else {
-            description = "FPS remains locked at 120Hz in the camera app to avoid frame pacing issues during panning for example. ";
-            if (nativePolicy) {
-                description += "Adaptive refresh rate supported. Reboot to take effect.";
-            } else {
-                description += "Adaptive refresh rate not supported (refresh rate XML config not matching).";
-            }
-        }
+        int rate = MagiskRefreshModule.supportedRate(this);
+        String label = rate > 0 ? "Unlock " + rate + " Hz system-wide" : "Unlock maximum refresh rate system-wide";
+        String description = rate > 0
+                ? "Runs through Magisk and starts at boot. Uses ColorOS adaptive refresh and attempts to patch MVT's 55Hz cadence."
+                : "No supported display mode above 120 Hz was found.";
 
         framerateToggle = settingsSwitch(label);
-        framerateToggle.setEnabled(rate != null);
-        refreshFramerateToggle();
-        framerateToggle.setOnClickListener(view -> {
-            boolean checked = framerateToggle.isChecked();
-            if (nativePolicy) {
-                updateNativeRefreshPolicy(checked);
-                return;
-            }
-
-            try {
-                FramerateService.setEnabled(this, checked);
-            } catch (RuntimeException failure) {
-                Toast.makeText(this, "Could not start Framerate Unlocker.", Toast.LENGTH_LONG).show();
-                refreshFramerateToggle();
-            }
-        });
+        framerateToggle.setEnabled(rate > 0 && !refreshUnlockBusy);
+        framerateToggle.setChecked(refreshUnlockEnabled);
+        framerateToggle.setOnClickListener(view -> updateRefreshUnlock(framerateToggle.isChecked()));
         card.addView(framerateToggle);
         card.addView(text(description, 14, supporting));
-
-        minimumRefreshToggle = settingsSwitch("Override minimum refresh rate");
-        minimumRefreshToggle.setEnabled(rate != null);
-        refreshFramerateToggle();
-        minimumRefreshToggle.setOnClickListener(view -> {
-            try {
-                FramerateService.setMinimumEnabled(this, minimumRefreshToggle.isChecked());
-            } catch (RuntimeException failure) {
-                Toast.makeText(this, "Could not start the minimum refresh-rate override.", Toast.LENGTH_LONG).show();
-                refreshFramerateToggle();
-            }
-        });
-        card.addView(minimumRefreshToggle);
-        card.addView(text("Allows a lower idle refresh rate when the panel and brightness support it.",
-                14, supporting));
 
         if (RefreshRateOverlayService.supportedPhone()) {
             refreshRateOverlay = settingsSwitch("Display refresh rate");
@@ -360,7 +316,8 @@ public final class MainActivity extends Activity {
             refreshRateOverlay.setOnClickListener(view -> updateOverlaySwitch());
             card.addView(refreshRateOverlay);
             card.addView(text("Shows the panel's actual refresh rate. Android's native overlay can stay at "
-                    + "max refresh rate even when LTPO lowers the panel rate.", 14, supporting));
+                    + "max refresh rate even when LTPO lowers the panel rate. "
+                    + "~ marks the Android display mode when the panel rate is not available.", 14, supporting));
         }
     }
 
@@ -394,59 +351,49 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void updateNativeRefreshPolicy(Boolean target) {
-        if (nativeRefreshBusy) {
+    private void updateRefreshUnlock(Boolean target) {
+        if (refreshUnlockBusy) {
             return;
         }
 
-        nativeRefreshBusy = true;
+        int rate = MagiskRefreshModule.supportedRate(this);
+        refreshUnlockBusy = true;
         framerateToggle.setEnabled(false);
         new Thread(() -> {
             try {
-                boolean enabled = target == null ? NativeRefreshPolicy.read(this)
-                        : NativeRefreshPolicy.setEnabled(this, target);
-                runOnUiThread(() -> finishNativeRefreshPolicy(enabled, null));
+                String action = target == null ? "status" : target ? "enable" : "disable";
+                var state = MagiskRefreshModule.request(this, action, rate);
+                String notice = null;
+                if (state.mvtPatched() != null) {
+                    notice = state.mvtPatched() ? "MVT patched successfully" : "MVT patch failed";
+                }
+                String result = notice;
+                runOnUiThread(() -> finishRefreshUnlock(state.enabled(), result));
             } catch (Exception failure) {
-                Log.w("FramerateUnlocker", "Could not update the ColorOS refresh policy", failure);
-                runOnUiThread(() -> finishNativeRefreshPolicy(nativeRefreshEnabled,
+                Log.w("FramerateUnlocker", "Could not update the Magisk refresh worker", failure);
+                runOnUiThread(() -> finishRefreshUnlock(refreshUnlockEnabled,
                         target == null ? null : message(failure)));
             }
-        }, "native-refresh-policy").start();
+        }, "magisk-refresh-module").start();
     }
 
-    private void finishNativeRefreshPolicy(boolean enabled, String error) {
+    private void finishRefreshUnlock(boolean enabled, String notice) {
         if (isDestroyed()) {
             return;
         }
 
-        nativeRefreshBusy = false;
-        nativeRefreshEnabled = enabled;
-        framerateToggle.setEnabled(true);
-        refreshFramerateToggle();
-        if (error != null) {
-            Toast.makeText(this, error, Toast.LENGTH_LONG).show();
-        }
-    }
-
-    private void refreshFramerateToggle() {
-        if (framerateToggle != null) {
-            if (NativeRefreshPolicy.supportsPolicy()) {
-                if (!nativeRefreshBusy) {
-                    framerateToggle.setChecked(nativeRefreshEnabled);
-                }
-            } else {
-                framerateToggle.setChecked(framerateToggle.isEnabled() && FramerateService.enabled(this));
-            }
-        }
-        if (minimumRefreshToggle != null) {
-            minimumRefreshToggle.setChecked(
-                    minimumRefreshToggle.isEnabled() && FramerateService.minimumEnabled(this));
+        refreshUnlockBusy = false;
+        refreshUnlockEnabled = enabled;
+        framerateToggle.setChecked(enabled);
+        framerateToggle.setEnabled(MagiskRefreshModule.supportedRate(this) > 0);
+        if (notice != null) {
+            Toast.makeText(this, notice, Toast.LENGTH_LONG).show();
         }
     }
 
     @Override
     protected void onDestroy() {
-        FramerateService.preferences(this).unregisterOnSharedPreferenceChangeListener(framerateListener);
+        RefreshRateOverlayService.preferences(this).unregisterOnSharedPreferenceChangeListener(overlayListener);
         super.onDestroy();
     }
 
@@ -471,8 +418,8 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refreshOverlaySwitch();
-        if (NativeRefreshPolicy.supportsPolicy() && FramerateService.supportedRate(this) != null) {
-            updateNativeRefreshPolicy(null);
+        if (MagiskRefreshModule.supportedRate(this) > 0) {
+            updateRefreshUnlock(null);
         }
         if (!editorDirty && !paletteApplying) {
             var active = new String[fields.length];

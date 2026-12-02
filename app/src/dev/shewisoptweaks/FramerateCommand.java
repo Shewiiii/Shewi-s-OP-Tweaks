@@ -3,41 +3,86 @@ package dev.shewisoptweaks;
 import android.os.Binder;
 import android.os.Bundle;
 import android.os.IBinder;
+import android.os.PowerManager;
 import android.os.RemoteException;
-import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStreamReader;
 import java.lang.reflect.Method;
-import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 public final class FramerateCommand {
-    static final String READY = "FRAMERATE_READY";
-    static final String REQUEST_ACCEPTED = "FRAMERATE_REQUEST_ACCEPTED";
-    private static final int SYSTEM_UID = 1000;
+    static final String READY = "FRAMERATE_READY ";
+    static final String ERROR = "FRAMERATE_ERROR ";
+    private static final long POWER_CHECK_MS = 1_000;
 
     public static void main(String[] args) {
         try {
-            if (android.os.Process.myUid() != SYSTEM_UID) {
-                throw new IOException("Framerate Unlocker needs root to access the ColorOS display policy.");
+            if (android.os.Process.myUid() != 1000 || args.length != 2) {
+                throw new IOException("The Magisk refresh worker must run as the Android system user.");
             }
-            run(Float.parseFloat(args[0]));
+            run(Float.parseFloat(args[0]), Path.of(args[1]));
         } catch (Exception failure) {
-            System.err.println("Framerate Unlocker stopped: " + failure);
+            System.out.println(ERROR + failure);
             System.exit(1);
+        }
+
+        // Exiting also releases the request through the vendor Binder death listener
+        System.exit(0);
+    }
+
+    private static void run(float rate, Path stop) throws Exception {
+        var power = new PowerState();
+        try (var cadence = new MvtCadence(); var refresh = new NativeRefresh(rate)) {
+            if (Files.exists(stop)) {
+                return;
+            }
+
+            refresh.setAllowed(power.allowsBoost());
+            System.out.println(READY + cadence.apply());
+            while (!Files.exists(stop)) {
+                Thread.sleep(POWER_CHECK_MS);
+                if (!Files.exists(stop)) {
+                    refresh.setAllowed(power.allowsBoost());
+                }
+            }
         }
     }
 
-    private static void run(float rate) throws Exception {
-        try (var refresh = new NativeRefresh(rate);
-                var control = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
-            System.out.println(READY);
-            String line;
-            while ((line = control.readLine()) != null) {
-                refresh.setAllowed("1".equals(line));
-            }
+    private static Object service(String name, Class<?> api) throws ReflectiveOperationException, IOException,
+            RemoteException {
+        var getService = Class.forName("android.os.ServiceManager").getMethod("getService", String.class);
+        var binder = (IBinder) getService.invoke(null, name);
+        if (binder == null || !api.getName().equals(binder.getInterfaceDescriptor())) {
+            throw new IOException("This firmware does not expose a compatible " + name + " service.");
         }
-        // Exiting also releases the request through the vendor Binder death listener
-        System.exit(0);
+
+        return Class.forName(api.getName() + "$Stub").getMethod("asInterface", IBinder.class)
+                .invoke(null, binder);
+    }
+
+    private static final class PowerState {
+        private final Object power;
+        private final Object thermal;
+        private final Method interactive;
+        private final Method powerSave;
+        private final Method thermalStatus;
+
+        PowerState() throws ReflectiveOperationException, IOException, RemoteException {
+            var powerApi = Class.forName("android.os.IPowerManager");
+            power = service("power", powerApi);
+            interactive = powerApi.getMethod("isInteractive");
+            powerSave = powerApi.getMethod("isPowerSaveMode");
+
+            var thermalApi = Class.forName("android.os.IThermalService");
+            thermal = service("thermalservice", thermalApi);
+            thermalStatus = thermalApi.getMethod("getCurrentThermalStatus");
+        }
+
+        boolean allowsBoost() throws ReflectiveOperationException {
+            return Boolean.TRUE.equals(interactive.invoke(power))
+                    && !Boolean.TRUE.equals(powerSave.invoke(power))
+                    && (int) thermalStatus.invoke(thermal) < PowerManager.THERMAL_STATUS_CRITICAL;
+        }
     }
 
     private static final class NativeRefresh implements AutoCloseable {
@@ -54,13 +99,7 @@ public final class FramerateCommand {
         NativeRefresh(float rate) throws ReflectiveOperationException, IOException, RemoteException {
             this.rate = rate;
             var api = Class.forName("com.oplus.screenmode.IOplusScreenMode");
-            var getService = Class.forName("android.os.ServiceManager").getMethod("getService", String.class);
-            var binder = (IBinder) getService.invoke(null, "oplusscreenmode");
-            if (binder == null || !api.getName().equals(binder.getInterfaceDescriptor())) {
-                throw new IOException("This firmware does not expose a compatible OPlus display service.");
-            }
-            var stub = Class.forName(api.getName() + "$Stub");
-            screenMode = stub.getMethod("asInterface", IBinder.class).invoke(null, binder);
+            screenMode = service("oplusscreenmode", api);
             getVote = api.getMethod("getVoteInfo", int.class);
             requestRate = api.getMethod("requestRefreshRateCommon", int.class, int.class, float.class, Bundle.class);
             request.putBinder("deathBinder", new Binder());
@@ -85,9 +124,6 @@ public final class FramerateCommand {
                 throw new IOException("ColorOS rejected the adaptive display request.");
             }
             active = allowed;
-            if (allowed) {
-                System.out.println(REQUEST_ACCEPTED);
-            }
         }
 
         @Override
