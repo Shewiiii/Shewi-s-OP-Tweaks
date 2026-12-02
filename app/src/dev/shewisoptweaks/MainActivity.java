@@ -293,7 +293,7 @@ public final class MainActivity extends Activity {
     private void addActiveAppsSection() {
         var card = settingsCard("Active Apps Mod");
         addSystemUiSwitch(card, "Show Active Apps in split Quick Settings", SystemUiSettings.ACTIVE_APPS_KEY,
-                "Tap the grid icon beside Edit in split Quick Settings. System UI scope in Vector required.",
+                "Adds a three dots icon between Edit in split Quick Settings. System UI scope in Vector required.",
                 SystemUiSettings.Mod.ACTIVE_APPS);
     }
 
