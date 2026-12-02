@@ -29,6 +29,13 @@ This is a personnal project and may not have a broad compatibility. The app does
 - **Framerate Unlocker**: let you use your display's max refresh rate system wide while preserving native LTPO.  
   By default, ColorOS' LTPO timing table under `/sys/firmware/devicetree/base` may keep the display at around 30Hz (`max/5` it seems) instead of 1Hz even when the screen is still. Thus, if the panel supports 1Hz in that mode and the screen is bright enough, the app lets it idle at 1Hz by overwriting the virtual file `/sys/kernel/oplus_display/min_fps`, or fallback lowest supported step between 30 and 60 Hz.
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshot_top.jpg" alt="Top of the app" width="300">
+  <img src="docs/screenshot_bottom.jpg" alt="Bottom of the app" width="300">
+</p>
+
 ## Build
 
 Run `python build.py` from this folder with JDK 17+, Android SDK Platform 35, and Android Build Tools 36.0.0. The output is `dist/ShewisOPTweaks.apk`. Keep `.build/editor-signing.p12` to sign future updates.
