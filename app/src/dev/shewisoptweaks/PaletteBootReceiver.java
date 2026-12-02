@@ -17,6 +17,9 @@ public final class PaletteBootReceiver extends BroadcastReceiver {
             return;
         }
 
+        FramerateService.restore(context);
+        RefreshRateOverlayService.restore(context);
+
         var restore = new JobInfo.Builder(RESTORE_JOB, new ComponentName(context, PaletteRestoreJob.class))
                 .build();
         var scheduler = context.getSystemService(JobScheduler.class);

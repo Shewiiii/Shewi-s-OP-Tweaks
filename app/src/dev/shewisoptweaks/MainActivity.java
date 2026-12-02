@@ -54,6 +54,7 @@ import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
     private static final int PICK_IMAGE = 1;
+    private static final int REQUEST_REFRESH_RATE_OVERLAY = 2;
     private static final int SAMPLE_SIZE = 320;
     private static final int SECTION_TITLE_BOTTOM_DP = 16;
     private static final String EDITOR_COLORS = "editorColors";
@@ -71,6 +72,12 @@ public final class MainActivity extends Activity {
     private Switch syncIcons;
     private Switch disableDiscover;
     private Switch enableShelf;
+    private Switch framerateToggle;
+    private Switch refreshRateOverlay;
+    private final SharedPreferences.OnSharedPreferenceChangeListener framerateListener = (preferences, key) -> {
+        refreshFramerateToggle();
+        refreshOverlaySwitch();
+    };
     private Button pinButton;
     private boolean shelfUpdating;
     private boolean editorDirty;
@@ -92,6 +99,7 @@ public final class MainActivity extends Activity {
     public void onCreate(Bundle saved) {
         super.onCreate(saved);
         drafts = getSharedPreferences("palette", MODE_PRIVATE);
+        FramerateService.preferences(this).registerOnSharedPreferenceChangeListener(framerateListener);
 
         scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -106,6 +114,8 @@ public final class MainActivity extends Activity {
         setContentView(scroll);
         String[] savedColors = saved == null ? null : saved.getStringArray(EDITOR_COLORS);
         renderContent(savedColors);
+        FramerateService.restore(this);
+        RefreshRateOverlayService.restore(this);
         checkSystemUiSupport();
         showCurrentMode();
         importPreviousPalette();
@@ -184,7 +194,7 @@ public final class MainActivity extends Activity {
         applyLayout.topMargin = dp(12);
         content.addView(button("Select image", this::openImagePicker, false), applyLayout);
 
-        if (ColorOsAccent.supportedPhone()) {
+        if (ColorOsAccent.hasOplusConfiguration()) {
             syncIcons = new Switch(this);
             syncIcons.setText("Match ColorOS Settings icons");
             syncIcons.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
@@ -208,6 +218,7 @@ public final class MainActivity extends Activity {
         addLockScreenSection();
         addShelfSection();
         addActiveAppsSection();
+        addFramerateSection();
         addCreditFooter();
         showShelfMode(ShelfSettings.currentMode(getContentResolver()));
     }
@@ -271,15 +282,89 @@ public final class MainActivity extends Activity {
     private void addLockScreenSection() {
         var card = settingsCard("Pill Killer");
         addSystemUiSwitch(card, "Swipe down to expand notifications", LockScreenSettings.KEY,
-                "Enable this app for System UI in Vector and restart once.",
+                "System UI scope in Vector required.",
                 SystemUiSettings.Mod.PILL_KILLER);
     }
 
     private void addActiveAppsSection() {
         var card = settingsCard("Active Apps Mod");
         addSystemUiSwitch(card, "Show Active Apps in split Quick Settings", SystemUiSettings.ACTIVE_APPS_KEY,
-                "Tap the grid icon beside Edit in split Quick Settings. Uses the System UI scope in Vector.",
+                "Tap the grid icon beside Edit in split Quick Settings. System UI scope in Vector required.",
                 SystemUiSettings.Mod.ACTIVE_APPS);
+    }
+
+    private void addFramerateSection() {
+        var card = settingsCard("Framerate Unlocker");
+        var rate = FramerateService.supportedRate(this);
+
+        framerateToggle = settingsSwitch(rate == null ? "Unlock maximum refresh rate"
+                : "Unlock " + rate.hz() + " Hz framerate");
+        framerateToggle.setEnabled(rate != null);
+        refreshFramerateToggle();
+        framerateToggle.setOnClickListener(view -> {
+            try {
+                FramerateService.setEnabled(this, framerateToggle.isChecked());
+            } catch (RuntimeException failure) {
+                Toast.makeText(this, "Could not start Framerate Unlocker.", Toast.LENGTH_LONG).show();
+                refreshFramerateToggle();
+            }
+        });
+        card.addView(framerateToggle);
+        card.addView(text(rate == null
+                ? "No supported display mode above 120 Hz was found."
+                : "Unlocks the highest refresh rate across the system. LTPO adjusts the rate automatically.",
+                14, supporting));
+
+        if (RefreshRateOverlayService.supportedPhone()) {
+            refreshRateOverlay = settingsSwitch("Display refresh rate");
+            refreshOverlaySwitch();
+            refreshRateOverlay.setOnClickListener(view -> updateOverlaySwitch());
+            card.addView(refreshRateOverlay);
+            card.addView(text("Shows the panel's actual refresh rate. Android's native overlay can stay at "
+                    + "max refresh rate even when LTPO lowers the panel rate.", 14, supporting));
+        }
+    }
+
+    private void updateOverlaySwitch() {
+        if (refreshRateOverlay.isChecked() && !Settings.canDrawOverlays(this)) {
+            refreshOverlaySwitch();
+            try {
+                var permission = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + getPackageName()));
+                startActivityForResult(permission, REQUEST_REFRESH_RATE_OVERLAY);
+            } catch (ActivityNotFoundException failure) {
+                Toast.makeText(this, "Open Androidâ€™s display over other apps settings.", Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
+        setRefreshOverlayEnabled(refreshRateOverlay.isChecked());
+    }
+
+    private void setRefreshOverlayEnabled(boolean enabled) {
+        try {
+            RefreshRateOverlayService.setEnabled(this, enabled);
+        } catch (RuntimeException failure) {
+            Toast.makeText(this, "Could not start the refresh-rate overlay.", Toast.LENGTH_LONG).show();
+        }
+        refreshOverlaySwitch();
+    }
+
+    private void refreshOverlaySwitch() {
+        if (refreshRateOverlay != null) {
+            refreshRateOverlay.setChecked(Settings.canDrawOverlays(this) && RefreshRateOverlayService.enabled(this));
+        }
+    }
+
+    private void refreshFramerateToggle() {
+        if (framerateToggle != null) {
+            framerateToggle.setChecked(framerateToggle.isEnabled() && FramerateService.enabled(this));
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        FramerateService.preferences(this).unregisterOnSharedPreferenceChangeListener(framerateListener);
+        super.onDestroy();
     }
 
     private void addShelfSection() {
@@ -302,6 +387,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        refreshOverlaySwitch();
         if (!editorDirty && !paletteApplying) {
             var active = new String[fields.length];
             for (int i = 0; i < active.length; i++) {
@@ -699,6 +785,12 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent result) {
         super.onActivityResult(requestCode, resultCode, result);
+        if (requestCode == REQUEST_REFRESH_RATE_OVERLAY) {
+            if (Settings.canDrawOverlays(this)) {
+                setRefreshOverlayEnabled(true);
+            }
+            return;
+        }
         if (requestCode != PICK_IMAGE || resultCode != RESULT_OK || result == null || result.getData() == null) {
             return;
         }

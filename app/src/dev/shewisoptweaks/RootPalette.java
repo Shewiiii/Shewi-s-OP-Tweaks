@@ -8,28 +8,35 @@ import java.util.concurrent.TimeUnit;
 
 final class RootPalette {
     static String run(Context context, String... args) throws IOException, InterruptedException {
-        StringBuilder command = new StringBuilder("CLASSPATH=")
+        var paletteArgs = new String[args.length + 1];
+        paletteArgs[0] = context.getNoBackupFilesDir().getAbsolutePath();
+        System.arraycopy(args, 0, paletteArgs, 1, args.length);
+        return runCommand(appProcessCommand(context, PaletteCommand.class, paletteArgs));
+    }
+
+    static String appProcessCommand(Context context, Class<?> entryPoint, String... args) {
+        var command = new StringBuilder("CLASSPATH=")
                 .append(quote(context.getApplicationInfo().sourceDir))
                 .append(" /system/bin/app_process /system/bin ")
-                .append(PaletteCommand.class.getName())
-                .append(' ')
-                .append(quote(context.getNoBackupFilesDir().getAbsolutePath()));
+                .append(entryPoint.getName());
 
         for (String arg : args) {
             command.append(' ').append(quote(arg));
         }
 
-        return runCommand(command.toString());
+        return command.toString();
     }
 
-    static String runCommand(String command) throws IOException, InterruptedException {
-        java.lang.Process root;
+    static java.lang.Process startCommand(String command) throws IOException {
         try {
-            root = new ProcessBuilder("su", "-c", command).redirectErrorStream(true).start();
+            return new ProcessBuilder("su", "-c", command).redirectErrorStream(true).start();
         } catch (IOException error) {
             throw new IOException("Root access is required. Install a root manager with su.", error);
         }
+    }
 
+    static String runCommand(String command) throws IOException, InterruptedException {
+        var root = startCommand(command);
         try {
             if (!root.waitFor(90, TimeUnit.SECONDS)) {
                 throw new IOException("The root manager did not respond. Check its Superuser settings.");

@@ -7,7 +7,9 @@
 </div>
 <br>
 
-A couple of hacks for ColorOS 17 I use. Tested on OnePlus 15 build `CPH2747_17.0.0.102(EX01)`. This is a personnal project not thought for a broad compatibility, so try at your own risk !
+A couple of hacks for ColorOS 17 I use. Tested on OnePlus 15 build `CPH2747_17.0.0.102(EX01)`.
+
+This is a personnal project and may not have a broad compatibility. The app does not let you enable features if the needed brand (OnePlus or OPPO), virtual files, packages, classes or methods are not matched, so it should be relatively safe (try it at your own risk).
 
 ## Requirements
 
@@ -16,13 +18,16 @@ A couple of hacks for ColorOS 17 I use. Tested on OnePlus 15 build `CPH2747_17.0
 
 ## Features
 
-- **Custom Material You**: follow the wallpaper's color palette (native behavior), pin the current palette seed (particularly useful if you use animated wallpapers and Material You is broken), use a custom palette from an image, or manually edit colors.
+- **Custom Material You**: follow the wallpaper's color palette (native behavior), use a custom palette from an image and pin the current seed (particularly useful if you use animated wallpapers and Material You is broken), or manually edit colors.
 
 - **Pill Killer**: get rid of that stupid pill on the lock screen, and restore the default swipe down to reveal notification content behavior.
 
-- **Shelf Mod**: Disable Google Discover on the home screen, and replace it by the Shelf if desired. Credit: [4U Tech](https://www.youtube.com/watch?v=YZWVgWuwLDg)
+- **Shelf Mod**: disable Google Discover on the home screen, and replace it by the Shelf if desired. Credit: [4U Tech](https://www.youtube.com/watch?v=YZWVgWuwLDg)
 
 - **Active Apps Mod**: add a three-dot button between Edit and Settings in **splitted** Quick Settings to see active apps.
+
+- **Framerate Unlocker**: let you use your display's max refresh rate system wide while preserving native LTPO.  
+  By default, ColorOS' LTPO timing table under `/sys/firmware/devicetree/base` may keep the display at around 30Hz (`max/5` it seems) instead of 1Hz even when the screen is still. Thus, if the panel supports 1Hz in that mode and the screen is bright enough, the app lets it idle at 1Hz by overwriting the virtual file `/sys/kernel/oplus_display/min_fps`, or fallback lowest supported step between 30 and 60 Hz.
 
 ## Build
 

@@ -1,7 +1,6 @@
 package dev.shewisoptweaks;
 
 import android.content.res.Configuration;
-import android.os.Build;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -24,8 +23,15 @@ final class ColorOsAccent {
     private static final Pattern ENTRY = Pattern.compile(
             "(<color name=\"(?:coui|NXcolor)SingleFirst([A-Za-z]+)\">#)([0-9a-fA-F]{2})[0-9a-fA-F]{6}(</color>)");
 
-    static boolean supportedPhone() {
-        return Build.VERSION.SDK_INT == 37 && Build.MODEL.equals("CPH2747");
+    private static final String BASE_CONFIGURATION = "android.content.res.OplusBaseConfiguration";
+
+    static boolean hasOplusConfiguration() {
+        for (Class<?> type = Configuration.class.getSuperclass(); type != null; type = type.getSuperclass()) {
+            if (BASE_CONFIGURATION.equals(type.getName())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static Change prepare(JSONObject state, Map<String, Integer> colors, boolean sync) throws Exception {
@@ -33,12 +39,15 @@ final class ColorOsAccent {
         if (!sync && saved == null) {
             return null;
         }
-        if (!supportedPhone()) {
-            throw new IOException("ColorOS accent sync is unavailable on this device.");
+        Device device;
+        Snapshot current;
+        try {
+            device = Device.connect();
+            current = Snapshot.read(device);
+        } catch (ReflectiveOperationException | IOException | RuntimeException | LinkageError error) {
+            throw new IOException("ColorOS icon matching is unavailable. This firmware needs compatible accent files "
+                    + "and configuration support.", error);
         }
-
-        Device device = Device.connect();
-        Snapshot current = Snapshot.read(device);
         boolean ownsFiles = saved != null && current.equals(Snapshot.fromJson(saved.getJSONObject("applied")));
         if (!sync) {
             if (!ownsFiles) {
@@ -94,7 +103,7 @@ final class ColorOsAccent {
     }
 
     private record Snapshot(long mode, String light, String dark) {
-        static Snapshot read(Device device) throws Exception {
+        static Snapshot read(Device device) throws IOException, ReflectiveOperationException {
             return new Snapshot(
                     device.current() & MODE_MASK, Files.readString(verified(LIGHT)), Files.readString(verified(DARK)));
         }
@@ -158,21 +167,28 @@ final class ColorOsAccent {
         return (red << 16) | (green << 8) | blue;
     }
 
-    private record Device(Object service, Method getConfiguration, Method updateConfiguration, Field extra,
-            Field color) {
-        static Device connect() throws Exception {
+    private record Device(Object service, Method getConfiguration, Method updateConfiguration, Method unset,
+            Field extra, Field color) {
+        static Device connect() throws ReflectiveOperationException {
             Class<?> manager = Class.forName("android.app.IActivityManager");
             Object service = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null);
             Method read = manager.getMethod("getConfiguration");
             Method update = manager.getMethod("updateConfiguration", Configuration.class);
-            Field extra = Class.forName("android.content.res.OplusBaseConfiguration")
-                    .getField("mOplusExtraConfiguration");
-            Object config = read.invoke(service);
-            Field color = extra.get(config).getClass().getField("mMaterialColor");
-            return new Device(service, read, update, extra, color);
+            Method unset = Configuration.class.getMethod("unset");
+            Field extra = Class.forName(BASE_CONFIGURATION).getField("mOplusExtraConfiguration");
+            Object liveExtra = extra.get(read.invoke(service));
+            Field color = liveExtra.getClass().getField("mMaterialColor");
+            if (color.getType() != long.class) {
+                throw new NoSuchFieldException("mMaterialColor must be a long");
+            }
+
+            // Check that a configuration delta can be built before touching the files
+            var device = new Device(service, read, update, unset, extra, color);
+            device.delta(color.getLong(liveExtra));
+            return device;
         }
 
-        long current() throws Exception {
+        long current() throws ReflectiveOperationException {
             return color.getLong(extra.get(getConfiguration.invoke(service)));
         }
 
@@ -180,13 +196,17 @@ final class ColorOsAccent {
             // ColorOS reloads its tint files when the configuration generation increases
             long generation = (current() >>> 32) + 1;
             long requested = (generation << 32) | mode;
-            Configuration delta = new Configuration();
-            Configuration.class.getMethod("unset").invoke(delta);
-            color.setLong(extra.get(delta), requested);
-            updateConfiguration.invoke(service, delta);
+            updateConfiguration.invoke(service, delta(requested));
             if (current() != requested) {
                 throw new IOException("ColorOS did not refresh its icon colors.");
             }
+        }
+
+        private Configuration delta(long requested) throws ReflectiveOperationException {
+            var configuration = new Configuration();
+            unset.invoke(configuration);
+            color.setLong(extra.get(configuration), requested);
+            return configuration;
         }
     }
 
