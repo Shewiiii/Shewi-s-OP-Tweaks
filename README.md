@@ -13,7 +13,7 @@ This is a personnal project and may not have a broad compatibility. The app does
 
 ## Requirements
 
-- Root privileges, tested with [Magisk v31.1](https://github.com/topjohnwu/magisk)
+- Root privileges with [Magisk](https://github.com/topjohnwu/magisk)
 - [Vector](https://github.com/JingMatrix/Vector) with the System UI scope
 
 ## Features

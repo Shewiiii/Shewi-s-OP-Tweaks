@@ -28,21 +28,25 @@ import java.util.Locale;
 public final class FramerateService extends Service {
     private static final String PREFERENCES = "framerate";
     private static final String ENABLED = "enabled";
+    private static final String MINIMUM_ENABLED = "minimum_enabled";
     private static final String CHANNEL = "framerate";
     private static final int NOTICE = 5;
     private static final long MODE_CONFIRMATION_MS = 8_000;
 
     private Process helper;
     private Process idleHelper;
-    private boolean idleReady;
+    private boolean idleStarting;
+    private Boolean idleAllowed;
     private PowerManager power;
     private DisplayManager displays;
     private Rate pendingRate;
     private boolean modeWarningShown;
     private boolean destroyed;
     private boolean starting;
+    private boolean helperReady;
     private final Handler deadline = new Handler(Looper.getMainLooper());
-    private final Runnable startTimeout = () -> fail("The root manager did not respond.");
+    private final Runnable startTimeout = () -> stopUnlocker("The root manager did not respond.");
+    private final Runnable idleStartTimeout = () -> stopMinimum("The root manager did not respond.");
     private final Runnable modeTimeout = this::reportUnconfirmedMode;
     private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
         @Override
@@ -77,7 +81,7 @@ public final class FramerateService extends Service {
 
     static Rate supportedRate(Context context) {
         String brand = (Build.BRAND + " " + Build.MANUFACTURER).toLowerCase(Locale.ROOT);
-        if (!brand.contains("oneplus") && !brand.contains("oppo")) {
+        if (!NativeRefreshPolicy.supportsPolicy() && !brand.contains("oneplus") && !brand.contains("oppo")) {
             return null;
         }
 
@@ -101,28 +105,42 @@ public final class FramerateService extends Service {
     }
 
     static boolean enabled(Context context) {
-        return preferences(context).getBoolean(ENABLED, false);
+        return !NativeRefreshPolicy.supportsPolicy() && preferences(context).getBoolean(ENABLED, false);
+    }
+
+    static boolean minimumEnabled(Context context) {
+        return preferences(context).getBoolean(MINIMUM_ENABLED, false);
     }
 
     static void setEnabled(Context context, boolean enabled) {
-        preferences(context).edit().putBoolean(ENABLED, enabled).apply();
-        var intent = new Intent(context, FramerateService.class);
-        if (enabled) {
-            try {
+        setOption(context, ENABLED, enabled);
+    }
+
+    static void setMinimumEnabled(Context context, boolean enabled) {
+        setOption(context, MINIMUM_ENABLED, enabled);
+    }
+
+    private static void setOption(Context context, String key, boolean enabled) {
+        var prefs = preferences(context);
+        boolean previous = prefs.getBoolean(key, false);
+        prefs.edit().putBoolean(key, enabled).apply();
+        try {
+            var intent = new Intent(context, FramerateService.class);
+            if (enabled(context) || minimumEnabled(context)) {
                 context.startForegroundService(intent);
-            } catch (RuntimeException failure) {
-                preferences(context).edit().putBoolean(ENABLED, false).apply();
-                throw failure;
+            } else {
+                context.stopService(intent);
             }
-        } else {
-            context.stopService(intent);
+        } catch (RuntimeException failure) {
+            prefs.edit().putBoolean(key, previous).apply();
+            throw failure;
         }
     }
 
     static void restore(Context context) {
-        if (enabled(context)) {
+        if (enabled(context) || minimumEnabled(context)) {
             try {
-                setEnabled(context, true);
+                context.startForegroundService(new Intent(context, FramerateService.class));
             } catch (RuntimeException failure) {
                 Log.w("FramerateUnlocker", "Could not start at boot", failure);
             }
@@ -146,19 +164,27 @@ public final class FramerateService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         startForeground(NOTICE, notification());
         Rate rate = supportedRate(this);
-        if (!enabled(this) || rate == null) {
-            if (enabled(this)) {
-                fail("No supported high refresh rate is available.");
-            } else {
-                stopSelf();
-            }
+        if (!enabled(this) && !minimumEnabled(this)) {
+            stopSelf();
             return START_NOT_STICKY;
         }
-        if (!starting) {
+        if (rate == null) {
+            preferences(this).edit().putBoolean(ENABLED, false).putBoolean(MINIMUM_ENABLED, false).apply();
+            Toast.makeText(this, "No supported high refresh rate is available.", Toast.LENGTH_LONG).show();
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (enabled(this) && !starting) {
             starting = true;
             deadline.postDelayed(startTimeout, 90_000);
             new Thread(() -> runHelper(rate), "framerate-root").start();
         }
+        if (minimumEnabled(this) && !idleStarting) {
+            idleStarting = true;
+            deadline.postDelayed(idleStartTimeout, 90_000);
+            new Thread(() -> runIdleHelper(rate), "framerate-idle-root").start();
+        }
+        updateAllowed();
         return START_STICKY;
     }
 
@@ -185,8 +211,8 @@ public final class FramerateService extends Service {
                         deadline.post(() -> {
                             if (!destroyed) {
                                 deadline.removeCallbacks(startTimeout);
+                                helperReady = true;
                                 updateAllowed();
-                                new Thread(() -> runIdleHelper(rate), "framerate-idle-root").start();
                             }
                         });
                     } else if (FramerateCommand.REQUEST_ACCEPTED.equals(line)) {
@@ -200,10 +226,11 @@ public final class FramerateService extends Service {
             error = failure.getMessage();
         }
         String result = error;
-        deadline.post(() -> fail(result));
+        deadline.post(() -> finishUnlocker(result));
     }
 
     private void runIdleHelper(Rate rate) {
+        String error = "Minimum refresh-rate control stopped. Check root access and panel support.";
         try {
             String shell = RootPalette.appProcessCommand(this, FramerateIdleCommand.class,
                     Float.toString(rate.refreshRate()));
@@ -223,8 +250,9 @@ public final class FramerateService extends Service {
                     if (FramerateIdleCommand.READY.equals(line)) {
                         deadline.post(() -> {
                             if (!destroyed) {
-                                idleReady = true;
-                                updateIdleAllowed(Boolean.TRUE.equals(allowed));
+                                deadline.removeCallbacks(idleStartTimeout);
+                                idleAllowed = false;
+                                updateAllowed();
                             }
                         });
                     } else {
@@ -233,50 +261,44 @@ public final class FramerateService extends Service {
                 }
             }
         } catch (IOException failure) {
-            Log.w("FramerateUnlocker", "Could not start the 1 Hz idle control", failure);
-        } finally {
-            deadline.post(() -> {
-                idleReady = false;
-                idleHelper = null;
-            });
+            error = failure.getMessage();
         }
+        String result = error;
+        deadline.post(() -> finishMinimum(result));
     }
 
     private void updateIdleAllowed(boolean allow) {
-        if (!idleReady || idleHelper == null) {
+        if (idleHelper == null || idleAllowed == null || idleAllowed == allow) {
             return;
         }
         try {
             sendAllowed(idleHelper, allow);
+            idleAllowed = allow;
         } catch (IOException failure) {
-            Log.w("FramerateUnlocker", "Could not update the 1 Hz idle control", failure);
-            closeHelper(idleHelper);
-            idleReady = false;
+            stopMinimum("Could not update the minimum refresh-rate controller.");
         }
     }
 
     private void updateAllowed() {
-        if (destroyed || helper == null) {
+        if (destroyed) {
             return;
         }
-        boolean next = power.isInteractive() && !power.isPowerSaveMode()
+        boolean safe = power.isInteractive() && !power.isPowerSaveMode()
                 && power.getCurrentThermalStatus() < PowerManager.THERMAL_STATUS_MODERATE;
-        if (Boolean.valueOf(next).equals(allowed)) {
+        updateIdleAllowed(safe && minimumEnabled(this));
+        boolean next = safe && enabled(this);
+        if (helper == null || !helperReady || Boolean.valueOf(next).equals(allowed)) {
             return;
         }
         try {
             if (!next) {
                 pendingRate = null;
                 deadline.removeCallbacks(modeTimeout);
-                updateIdleAllowed(false);
             }
             sendAllowed(helper, next);
             allowed = next;
-            if (next) {
-                updateIdleAllowed(true);
-            }
         } catch (IOException failure) {
-            fail("Could not update the refresh-rate controller.");
+            stopUnlocker("Could not update the refresh-rate controller.");
         }
     }
 
@@ -331,11 +353,49 @@ public final class FramerateService extends Service {
         control.flush();
     }
 
-    private void fail(String error) {
-        if (!destroyed && enabled(this)) {
-            Log.w("FramerateUnlocker", error);
-            preferences(this).edit().putBoolean(ENABLED, false).apply();
-            Toast.makeText(this, error, Toast.LENGTH_LONG).show();
+    private void finishUnlocker(String error) {
+        helper = null;
+        starting = false;
+        stopUnlocker(error);
+    }
+
+    private void stopUnlocker(String error) {
+        deadline.removeCallbacks(startTimeout);
+        deadline.removeCallbacks(modeTimeout);
+        helperReady = false;
+        allowed = null;
+        pendingRate = null;
+        if (helper != null) {
+            closeHelper(helper);
+        }
+        reportFailure(ENABLED, error);
+    }
+
+    private void finishMinimum(String error) {
+        idleHelper = null;
+        idleStarting = false;
+        stopMinimum(error);
+    }
+
+    private void stopMinimum(String error) {
+        deadline.removeCallbacks(idleStartTimeout);
+        idleAllowed = null;
+        if (idleHelper != null) {
+            closeHelper(idleHelper);
+        }
+        reportFailure(MINIMUM_ENABLED, error);
+    }
+
+    private void reportFailure(String key, String error) {
+        var prefs = preferences(this);
+        if (destroyed || !prefs.getBoolean(key, false)) {
+            return;
+        }
+
+        Log.w("FramerateUnlocker", error);
+        prefs.edit().putBoolean(key, false).apply();
+        Toast.makeText(this, error, Toast.LENGTH_LONG).show();
+        if (!enabled(this) && !minimumEnabled(this)) {
             stopSelf();
         }
     }
@@ -348,7 +408,7 @@ public final class FramerateService extends Service {
                 PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL)
                 .setContentTitle("Framerate Unlocker")
-                .setContentText("System-wide adaptive refresh")
+                .setContentText("Display refresh-rate controls")
                 .setSmallIcon(android.R.drawable.ic_menu_rotate)
                 .setContentIntent(open)
                 .setOngoing(true)
@@ -367,6 +427,7 @@ public final class FramerateService extends Service {
     public void onDestroy() {
         destroyed = true;
         deadline.removeCallbacks(startTimeout);
+        deadline.removeCallbacks(idleStartTimeout);
         deadline.removeCallbacks(modeTimeout);
         displays.unregisterDisplayListener(displayListener);
         unregisterReceiver(powerReceiver);

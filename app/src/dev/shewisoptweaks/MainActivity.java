@@ -73,6 +73,9 @@ public final class MainActivity extends Activity {
     private Switch disableDiscover;
     private Switch enableShelf;
     private Switch framerateToggle;
+    private boolean nativeRefreshEnabled;
+    private boolean nativeRefreshBusy;
+    private Switch minimumRefreshToggle;
     private Switch refreshRateOverlay;
     private final SharedPreferences.OnSharedPreferenceChangeListener framerateListener = (preferences, key) -> {
         refreshFramerateToggle();
@@ -301,22 +304,54 @@ public final class MainActivity extends Activity {
         var card = settingsCard("Framerate Unlocker");
         var rate = FramerateService.supportedRate(this);
 
-        framerateToggle = settingsSwitch(rate == null ? "Unlock maximum refresh rate"
-                : "Unlock " + rate.hz() + " Hz framerate");
+        boolean nativePolicy = NativeRefreshPolicy.supportsPolicy() && rate != null;
+        String label = rate == null ? "Unlock maximum refresh rate"
+                : "Unlock " + (nativePolicy ? 165 : rate.hz()) + "Hz refresh rate";
+        String description;
+        if (rate == null) {
+            description = "No supported display mode above 120 Hz was found.";
+        } else {
+            description = "FPS remains locked at 120Hz in the camera app to avoid frame pacing issues during panning for example. ";
+            if (nativePolicy) {
+                description += "Adaptive refresh rate supported. Reboot to take effect.";
+            } else {
+                description += "Adaptive refresh rate not supported (refresh rate XML config not matching).";
+            }
+        }
+
+        framerateToggle = settingsSwitch(label);
         framerateToggle.setEnabled(rate != null);
         refreshFramerateToggle();
         framerateToggle.setOnClickListener(view -> {
+            boolean checked = framerateToggle.isChecked();
+            if (nativePolicy) {
+                updateNativeRefreshPolicy(checked);
+                return;
+            }
+
             try {
-                FramerateService.setEnabled(this, framerateToggle.isChecked());
+                FramerateService.setEnabled(this, checked);
             } catch (RuntimeException failure) {
                 Toast.makeText(this, "Could not start Framerate Unlocker.", Toast.LENGTH_LONG).show();
                 refreshFramerateToggle();
             }
         });
         card.addView(framerateToggle);
-        card.addView(text(rate == null
-                ? "No supported display mode above 120 Hz was found."
-                : "Lets you use your display's max refresh rate system wide while preserving native LTPO.",
+        card.addView(text(description, 14, supporting));
+
+        minimumRefreshToggle = settingsSwitch("Override minimum refresh rate");
+        minimumRefreshToggle.setEnabled(rate != null);
+        refreshFramerateToggle();
+        minimumRefreshToggle.setOnClickListener(view -> {
+            try {
+                FramerateService.setMinimumEnabled(this, minimumRefreshToggle.isChecked());
+            } catch (RuntimeException failure) {
+                Toast.makeText(this, "Could not start the minimum refresh-rate override.", Toast.LENGTH_LONG).show();
+                refreshFramerateToggle();
+            }
+        });
+        card.addView(minimumRefreshToggle);
+        card.addView(text("Allows a lower idle refresh rate when the panel and brightness support it.",
                 14, supporting));
 
         if (RefreshRateOverlayService.supportedPhone()) {
@@ -359,9 +394,53 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void updateNativeRefreshPolicy(Boolean target) {
+        if (nativeRefreshBusy) {
+            return;
+        }
+
+        nativeRefreshBusy = true;
+        framerateToggle.setEnabled(false);
+        new Thread(() -> {
+            try {
+                boolean enabled = target == null ? NativeRefreshPolicy.read(this)
+                        : NativeRefreshPolicy.setEnabled(this, target);
+                runOnUiThread(() -> finishNativeRefreshPolicy(enabled, null));
+            } catch (Exception failure) {
+                Log.w("FramerateUnlocker", "Could not update the ColorOS refresh policy", failure);
+                runOnUiThread(() -> finishNativeRefreshPolicy(nativeRefreshEnabled,
+                        target == null ? null : message(failure)));
+            }
+        }, "native-refresh-policy").start();
+    }
+
+    private void finishNativeRefreshPolicy(boolean enabled, String error) {
+        if (isDestroyed()) {
+            return;
+        }
+
+        nativeRefreshBusy = false;
+        nativeRefreshEnabled = enabled;
+        framerateToggle.setEnabled(true);
+        refreshFramerateToggle();
+        if (error != null) {
+            Toast.makeText(this, error, Toast.LENGTH_LONG).show();
+        }
+    }
+
     private void refreshFramerateToggle() {
         if (framerateToggle != null) {
-            framerateToggle.setChecked(framerateToggle.isEnabled() && FramerateService.enabled(this));
+            if (NativeRefreshPolicy.supportsPolicy()) {
+                if (!nativeRefreshBusy) {
+                    framerateToggle.setChecked(nativeRefreshEnabled);
+                }
+            } else {
+                framerateToggle.setChecked(framerateToggle.isEnabled() && FramerateService.enabled(this));
+            }
+        }
+        if (minimumRefreshToggle != null) {
+            minimumRefreshToggle.setChecked(
+                    minimumRefreshToggle.isEnabled() && FramerateService.minimumEnabled(this));
         }
     }
 
@@ -392,6 +471,9 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refreshOverlaySwitch();
+        if (NativeRefreshPolicy.supportsPolicy() && FramerateService.supportedRate(this) != null) {
+            updateNativeRefreshPolicy(null);
+        }
         if (!editorDirty && !paletteApplying) {
             var active = new String[fields.length];
             for (int i = 0; i < active.length; i++) {
