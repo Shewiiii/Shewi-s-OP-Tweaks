@@ -180,11 +180,15 @@ public final class MainActivity extends Activity {
         setPinButton(palettePinned());
         addButton(wallpaper, pinButton, true);
 
-        heading("Custom palette");
+        // heading("Custom palette");
         colorRows = column();
         colorRows.setBackground(shape(container, 22));
         colorRows.setPadding(dp(12), dp(6), dp(12), dp(6));
-        content.addView(colorRows);
+        
+        var colorRowsLayout = new LinearLayout.LayoutParams(-1, -2);
+        colorRowsLayout.topMargin = dp(12); // Remove this if heading added back
+        content.addView(colorRows, colorRowsLayout);
+
         for (int i = 0; i < fields.length; i++) {
             addColorField(i, savedColors == null ? PaletteColors.hex(systemAccent(i)) : savedColors[i]);
         }
@@ -312,7 +316,7 @@ public final class MainActivity extends Activity {
         card.addView(framerateToggle);
         card.addView(text(rate == null
                 ? "No supported display mode above 120 Hz was found."
-                : "Unlocks the highest refresh rate across the system. LTPO adjusts the rate automatically.",
+                : "Lets you use your display's max refresh rate system wide while preserving native LTPO.",
                 14, supporting));
 
         if (RefreshRateOverlayService.supportedPhone()) {
