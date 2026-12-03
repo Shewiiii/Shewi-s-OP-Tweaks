@@ -45,7 +45,7 @@ This is a personnal project and may not have a broad compatibility. The app does
   <img src="docs/screenshot_mid.jpg" alt="Bottom of the app" width="300">
   <img src="docs/screenshot_bottom.jpg" alt="Bottom of the app" width="300">
   <img src="docs/screenshot_active.jpg" alt="Active patches popup" width="300">
-  <img src="docs/notification_tray_top.jpg" alt="Active patches popup" width="300">
+  <img src="docs/notification_tray.jpg" alt="Split notification tray" width="300">
 </p>
 
 ## Build
