@@ -20,7 +20,9 @@ This is a personnal project and may not have a broad compatibility. The app does
 
 - **Custom Material You**: follow the wallpaper's color palette (native behavior), use a custom palette from an image and pin the current seed (particularly useful if you use animated wallpapers and Material You is broken), or manually edit colors.
 
-- **Pill Killer**: get rid of that stupid pill on the lock screen, and restore the default swipe down to reveal notification content behavior.
+- **Capsule Killer**: get rid of that stupid capsule when swiping down on the lockscreen, and restore the expand notifications behavior.
+
+- **Notifications mod**: keep notifications alive on the lockscreen, even if the phone has been unlocked.
 
 - **Shelf Mod**: disable Google Discover on the home screen, and replace it by the Shelf if desired. Credit: [4U Tech](https://www.youtube.com/watch?v=YZWVgWuwLDg)
 
