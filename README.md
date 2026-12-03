@@ -7,13 +7,13 @@
 </div>
 <br>
 
-A couple of hacks for ColorOS 17 I use. Tested on OnePlus 15 build `CPH2747_17.0.0.102(EX01)`.
+A couple of hacks for ColorOS 17 I use. Tested on OnePlus 15 build `CPH2747_17.0.0.102(EX01)` with Magisk.
 
 This is a personnal project and may not have a broad compatibility. The app does not let you enable features if the needed brand (OnePlus or OPPO), virtual files, packages, classes or methods are not matched, so it should be relatively safe (try it at your own risk).
 
 ## Requirements
 
-- Root privileges with [Magisk](https://github.com/topjohnwu/magisk)
+- Root privileges with [Magisk](https://github.com/topjohnwu/magisk), [KernelSU](https://github.com/tiann/KernelSU), or [KernelSU Next](https://github.com/KernelSU-Next/KernelSU-Next)
 - [Vector](https://github.com/JingMatrix/Vector) with the System UI scope
 
 ## Features
@@ -28,11 +28,11 @@ This is a personnal project and may not have a broad compatibility. The app does
 
 - **Active Apps Mod**: add a three-dot button between Edit and Settings in **splitted** Quick Settings to see active apps.
 
-- **Framerate Unlocker**: use your display's max refresh rate system wide while preserving native LTPO. The feature will attempt to:
-    - Create a Magisk module that starts a `FramerateCommand` java worker. Its goal is to request the display’s maximum refresh rate to `oplusscreenmode` if conditions are met (the device is interactive, Battery Saver is off, and the thermal status is below critical), and release it otherwise.  
-    This approach has the advantage to let ColorOS dynamically adjust framerate and LTPO, while being invisible to the user.
+- **Framerate Unlocker**: use your display's max refresh rate system wide while preserving native 1Hz LTPO. The feature will attempt to:
+    - Create a module through the active root manager that starts a `FramerateCommand` java worker. Its goal is to request the display’s maximum refresh rate to `oplusscreenmode` if conditions are met (the device is interactive, Battery Saver is off, and the thermal status is below critical), and release it otherwise.
+      This approach has the advantage to let ColorOS dynamically adjust framerate and LTPO, while being invisible to the user.
     - Fix MVT's 55 Hz cadence as well, allowing for a stutter free video playback at 30 and 60FPS.
-    - Overwrite `enableAppSwitchBoost` in ColorOS' native refresh rate policies and Intercepts the Luncher's 120Hz "`LauncherBooster`" request to prevent overwriting when switching apps.
+    - Overwrite `enableAppSwitchBoost` in ColorOS' native refresh rate policies and intercept the Luncher's "`LauncherBooster`" request, to prevent dropping to 120Hz when switching apps.
 
     It does not solve the poor frame pacing on 50FPS videos, but this is not caused by the unlocker. Forcing max refresh rate would help to mitigate this issue (not planned feature though).
 
