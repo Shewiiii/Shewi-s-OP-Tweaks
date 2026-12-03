@@ -198,11 +198,7 @@ public final class MainActivity extends Activity {
         content.addView(button("Select image", this::openImagePicker, false), applyLayout);
 
         if (ColorOsAccent.hasOplusConfiguration()) {
-            syncIcons = new Switch(this);
-            syncIcons.setText("Match ColorOS Settings icons");
-            syncIcons.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-            syncIcons.setTextColor(foreground);
-            syncIcons.setMinHeight(dp(52));
+            syncIcons = settingsSwitch("Match ColorOS Settings icons");
             syncIcons.setPadding(dp(4), 0, dp(4), 0);
             syncIcons.setChecked(drafts.getBoolean("syncIcons", false));
             syncIcons.setOnCheckedChangeListener(
@@ -589,6 +585,8 @@ public final class MainActivity extends Activity {
 
     private Switch settingsSwitch(String label) {
         var toggle = new Switch(this);
+        toggle.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        toggle.setIncludeFontPadding(false);
         toggle.setText(label);
         toggle.setTextColor(foreground);
         toggle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
