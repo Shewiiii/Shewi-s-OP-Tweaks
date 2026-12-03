@@ -294,15 +294,14 @@ public final class MainActivity extends Activity {
                 SystemUiSettings.Mod.NOTIFICATIONS);
         addSystemUiSwitch(card, "Add notification history shortcut",
                 SystemUiSettings.NOTIFICATION_HISTORY_SHORTCUT_KEY,
-                "Adds a button beside the notification settings bell in the split notifications tray. "
-                        + "System UI scope in Vector required.",
+                "Adds a button in the split notifications tray. System UI scope in Vector required.",
                 SystemUiSettings.Mod.NOTIFICATION_HISTORY);
     }
 
     private void addActiveAppsSection() {
         var card = settingsCard("Active Apps Mod");
         addSystemUiSwitch(card, "Add Active Apps shortcut", SystemUiSettings.ACTIVE_APPS_KEY,
-                "Adds a three-dot button in the split notifications tray. System UI scope in Vector required.",
+                "Adds a button in the split notifications tray. System UI scope in Vector required.",
                 SystemUiSettings.Mod.ACTIVE_APPS);
     }
 
