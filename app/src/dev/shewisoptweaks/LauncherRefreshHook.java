@@ -36,7 +36,8 @@ public final class LauncherRefreshHook implements IXposedHookLoadPackage {
 
             voteInfo.setAccessible(true);
             XposedBridge.hookMethod(request, new XC_MethodHook() {
-                private boolean reported;
+                private boolean verified;
+                private boolean failed;
 
                 @Override
                 protected void beforeHookedMethod(MethodHookParam hook) {
@@ -64,15 +65,17 @@ public final class LauncherRefreshHook implements IXposedHookLoadPackage {
                         if (Float.isFinite(rate) && rate > 120f && marker.equals(boot + ":" + Math.round(rate))) {
                             // Drop the cap so thermal and media votes still outrank the worker
                             hook.setResult(true);
-                            if (!reported) {
+                            if (!verified) {
+                                verified = true;
+                                report(app, MagiskRefreshModule.PatchState.OK);
                                 XposedBridge.log(TAG + ": Launcher refresh cap suppressed");
-                                reported = true;
                             }
                         }
                     } catch (ReflectiveOperationException | RuntimeException failure) {
-                        if (!reported) {
+                        if (!verified && !failed) {
+                            failed = true;
+                            report(app, MagiskRefreshModule.PatchState.FAIL);
                             XposedBridge.log(TAG + ": Could not check the active refresh request: " + failure);
-                            reported = true;
                         }
                     }
                 }
@@ -80,6 +83,17 @@ public final class LauncherRefreshHook implements IXposedHookLoadPackage {
             XposedBridge.log(TAG + ": Launcher refresh hook installed");
         } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
             XposedBridge.log(TAG + ": Launcher refresh hook unavailable: " + failure);
+        }
+    }
+
+    private static void report(android.content.Context context, MagiskRefreshModule.PatchState state) {
+        try {
+            var resolver = context.getContentResolver();
+            int boot = Settings.Global.getInt(resolver, Settings.Global.BOOT_COUNT, -1);
+            Settings.Secure.putString(resolver, MagiskRefreshModule.RECENTS_VERIFIED,
+                    boot + ":" + android.os.Process.myPid() + ":" + state);
+        } catch (RuntimeException failure) {
+            XposedBridge.log(TAG + ": Could not save the Recents patch status: " + failure);
         }
     }
 }

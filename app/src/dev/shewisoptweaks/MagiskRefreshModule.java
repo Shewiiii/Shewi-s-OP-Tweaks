@@ -22,7 +22,8 @@ import java.util.zip.ZipOutputStream;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 public final class MagiskRefreshModule {
-    // Reuse the module ID so Magisk replaces older XML-based installs at the next boot
+    // Reuse the module ID so Magisk replaces older XML-based installs at the next
+    // boot
     private static final String ID = "shewi_native_refresh_test";
     private static final int MODULE_VERSION = 12;
     private static final Path MAGISK = Path.of("/data/adb");
@@ -32,7 +33,13 @@ public final class MagiskRefreshModule {
     private static final Path RUNTIME = Path.of("/data/local/shewi-op-refresh");
     private static final Path RUN_LOCK = MAGISK.resolve("shewi_op_refresh_run.lock");
 
-    record State(boolean enabled, Boolean mvtPatched) {
+    static final String RECENTS_VERIFIED = "shewi_op_tweaks_recents_verified";
+
+    enum PatchState {
+        OK, PENDING, FAIL
+    }
+
+    record PatchStatus(PatchState worker, PatchState mvt, PatchState transitions, PatchState recents) {
     }
 
     static int supportedRate(Context context) {
@@ -57,14 +64,12 @@ public final class MagiskRefreshModule {
         return max > 120.5f ? Math.round(max) : 0;
     }
 
-    static State request(Context context, String action, int rate) throws IOException, InterruptedException {
+    static boolean request(Context context, String action, int rate) throws IOException, InterruptedException {
         String output = RootPalette.runCommand(RootPalette.appProcessCommand(context, MagiskRefreshModule.class,
                 action, context.getApplicationInfo().sourceDir, Integer.toString(rate)));
         return switch (output) {
-            case "disabled" -> new State(false, null);
-            case "enabled" -> new State(true, null);
-            case "enabled patched" -> new State(true, true);
-            case "enabled unpatched" -> new State(true, false);
+            case "disabled" -> false;
+            case "enabled" -> true;
             default -> throw new IOException("Could not read the Magisk refresh module state.");
         };
     }
@@ -78,6 +83,7 @@ public final class MagiskRefreshModule {
                     StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
                     var ignored = file.lock()) {
                 switch (args[0]) {
+                    case "patches" -> System.out.println(patchStatus());
                     case "status" -> System.out.println(enabled(module()) ? "enabled" : "disabled");
                     case "enable" -> enable(Path.of(args[1]), Integer.parseInt(args[2]));
                     case "disable" -> {
@@ -91,6 +97,60 @@ public final class MagiskRefreshModule {
             System.err.println(failure.getMessage());
             System.exit(1);
         }
+    }
+
+    static PatchStatus patchStatus(Context context) throws IOException, InterruptedException {
+        String output = RootPalette.runCommand(RootPalette.appProcessCommand(context, MagiskRefreshModule.class,
+                "patches", context.getApplicationInfo().sourceDir, "0"));
+        String[] parts = output.split(" ");
+        if (parts.length != 4) {
+            throw new IOException("Could not read the active patches.");
+        }
+        return new PatchStatus(PatchState.valueOf(parts[0]), PatchState.valueOf(parts[1]),
+                PatchState.valueOf(parts[2]), PatchState.valueOf(parts[3]));
+    }
+
+    private static String patchStatus() throws IOException, InterruptedException {
+        Path module = module();
+        boolean expected = enabled(module);
+        boolean workerRunning = running();
+        var result = workerRunning ? readWorkerResult() : null;
+        PatchState worker = result != null ? PatchState.OK
+                : workerRunning ? PatchState.PENDING : PatchState.FAIL;
+        PatchState mvt = result == null ? PatchState.PENDING
+                : result.active() ? PatchState.OK : PatchState.FAIL;
+
+        Path status = ACTIVE.resolve("transition-status");
+        String transition = Files.isRegularFile(status) ? Files.readString(status).strip() : "";
+        PatchState transitions = transition.startsWith("applied:")
+                || transition.equals("skipped: app-switch boost is already off") ? PatchState.OK
+                        : transition.isEmpty() && expected ? PatchState.PENDING : PatchState.FAIL;
+        PatchState recents = worker == PatchState.OK ? recentsStatus() : PatchState.PENDING;
+        return worker + " " + mvt + " " + transitions + " " + recents;
+    }
+
+    private static PatchState recentsStatus() throws IOException, InterruptedException {
+        var probe = new ProcessBuilder("/system/bin/sh", "-c",
+                "settings get global boot_count; pidof com.android.launcher; "
+                        + "settings --user 0 get secure " + RECENTS_VERIFIED)
+                .redirectError(SINK).start();
+        try {
+            if (probe.waitFor(4, TimeUnit.SECONDS) && probe.exitValue() == 0) {
+                String[] lines = new String(probe.getInputStream().readAllBytes(), UTF_8).split("\\R");
+                if (lines.length == 3 && lines[0].matches("[0-9]+") && lines[1].matches("[0-9]+")) {
+                    String session = lines[0] + ":" + lines[1];
+                    if (lines[2].equals(session) || lines[2].equals(session + ":OK")) {
+                        return PatchState.OK;
+                    }
+                    if (lines[2].equals(session + ":FAIL")) {
+                        return PatchState.FAIL;
+                    }
+                }
+            }
+        } finally {
+            probe.destroy();
+        }
+        return PatchState.PENDING;
     }
 
     private static boolean present(Path module) throws IOException {
@@ -177,8 +237,8 @@ public final class MagiskRefreshModule {
                 new ProcessBuilder("/system/bin/setsid", "/system/bin/sh", module.resolve("service.sh").toString())
                         .redirectInput(SINK).redirectOutput(SINK).redirectError(SINK).start();
             }
-            var result = waitForWorker();
-            System.out.println(result.active() ? "enabled patched" : "enabled unpatched");
+            waitForWorker();
+            System.out.println("enabled");
         } catch (IOException failure) {
             disable();
             throw failure;
@@ -204,19 +264,28 @@ public final class MagiskRefreshModule {
         }
     }
 
-    private static MvtCadence.Result waitForWorker() throws IOException, InterruptedException {
+    private static MvtCadence.Result readWorkerResult() throws IOException {
         Path status = RUNTIME.resolve("status");
+        if (Files.isRegularFile(status, LinkOption.NOFOLLOW_LINKS)) {
+            MvtCadence.Result result = null;
+            for (String line : Files.readAllLines(status)) {
+                if (line.startsWith(FramerateCommand.ERROR)) {
+                    throw new IOException(line.substring(FramerateCommand.ERROR.length()));
+                }
+                if (line.startsWith(FramerateCommand.READY)) {
+                    result = MvtCadence.Result.valueOf(line.substring(FramerateCommand.READY.length()));
+                }
+            }
+            return result;
+        }
+        return null;
+    }
+
+    private static void waitForWorker() throws IOException, InterruptedException {
         long timeout = System.nanoTime() + TimeUnit.SECONDS.toNanos(22);
         while (System.nanoTime() < timeout) {
-            if (Files.isRegularFile(status, LinkOption.NOFOLLOW_LINKS)) {
-                for (String line : Files.readAllLines(status)) {
-                    if (line.startsWith(FramerateCommand.ERROR)) {
-                        throw new IOException(line.substring(FramerateCommand.ERROR.length()));
-                    }
-                    if (line.startsWith(FramerateCommand.READY) && running()) {
-                        return MvtCadence.Result.valueOf(line.substring(FramerateCommand.READY.length()));
-                    }
-                }
+            if (readWorkerResult() != null && running()) {
+                return;
             }
             Thread.sleep(150);
         }
@@ -262,7 +331,8 @@ public final class MagiskRefreshModule {
 
             var worker = new java.io.ByteArrayOutputStream();
             try (var dex = new ZipOutputStream(worker)) {
-                for (var entry : source.stream().filter(entry -> entry.getName().matches("classes\\d*\\.dex")).toList()) {
+                for (var entry : source.stream().filter(entry -> entry.getName().matches("classes\\d*\\.dex"))
+                        .toList()) {
                     try (var input = source.getInputStream(entry)) {
                         add(dex, entry.getName(), input.readAllBytes());
                     }

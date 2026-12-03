@@ -299,10 +299,9 @@ public final class MainActivity extends Activity {
     private void addFramerateSection() {
         var card = settingsCard("Framerate Unlocker");
         int rate = MagiskRefreshModule.supportedRate(this);
-        String label = rate > 0 ? "Unlock " + rate + " Hz system-wide" : "Unlock maximum refresh rate system-wide";
+        String label = rate > 0 ? "Unlock " + rate + "Hz system-wide" : "Unlock maximum refresh rate system-wide";
         String description = rate > 0
-                ? "Runs a Magisk and starts at boot and preserve ColorOS' native adaptive refresh rate. Attempts to patch MVT's 55Hz cadence as well."
-                        + " On compatible builds, reboot after toggling to apply or remove the app-switch refresh-rate patch."
+                ? "Seamlessly unlocks framerate while preserving native LTPO. Reboot required to patch AppSwitchBoost."
                 : "No supported display mode above 120 Hz was found.";
 
         framerateToggle = settingsSwitch(label);
@@ -311,6 +310,12 @@ public final class MainActivity extends Activity {
         framerateToggle.setOnClickListener(view -> updateRefreshUnlock(framerateToggle.isChecked()));
         card.addView(framerateToggle);
         card.addView(text(description, 14, supporting));
+
+        var patches = styledButton("Active patches", this::showActivePatches, false);
+        var patchesLayout = new LinearLayout.LayoutParams(-1, -2);
+        patchesLayout.topMargin = dp(12);
+        patchesLayout.bottomMargin = dp(0);
+        card.addView(patches, patchesLayout);
 
         if (RefreshRateOverlayService.supportedPhone()) {
             refreshRateOverlay = settingsSwitch("Display refresh rate");
@@ -321,6 +326,92 @@ public final class MainActivity extends Activity {
                     + "max refresh rate even when LTPO lowers the panel rate. "
                     + "~ marks the Android display mode when the panel rate is not available.", 14, supporting));
         }
+    }
+
+    private void showActivePatches() {
+        var dialog = new Dialog(this);
+        var scroll = new ScrollView(this);
+        var panel = column();
+        panel.setPadding(dp(20), dp(20), dp(20), dp(16));
+        scroll.addView(panel);
+        dialog.setContentView(scroll);
+
+        var title = text("Active patches", 22, foreground);
+        title.setAccessibilityHeading(true);
+        var titleLayout = new LinearLayout.LayoutParams(-1, -2);
+        titleLayout.bottomMargin = dp(12);
+        panel.addView(title, titleLayout);
+
+        var worker = patchRow(panel, "Magisk worker");
+        var mvt = patchRow(panel, "MVT Patch");
+        var transitions = patchRow(panel, "AppSwitchBoost overwrite");
+        var recents = patchRow(panel, "LauncherBooster overwrite");
+
+        var closeLayout = new LinearLayout.LayoutParams(-1, -2);
+        closeLayout.topMargin = dp(12);
+        panel.addView(styledButton("Close", dialog::dismiss, false), closeLayout);
+        dialog.show();
+        var window = dialog.getWindow();
+        window.setBackgroundDrawable(shape(container, 28));
+        window.setLayout(Math.min(dp(420), getResources().getDisplayMetrics().widthPixels - dp(32)), -2);
+
+        new Thread(() -> {
+            MagiskRefreshModule.PatchStatus status;
+            try {
+                status = MagiskRefreshModule.patchStatus(this);
+            } catch (Exception failure) {
+                Log.w("FramerateUnlocker", "Could not read the active patches", failure);
+                var fail = MagiskRefreshModule.PatchState.FAIL;
+                status = new MagiskRefreshModule.PatchStatus(fail, fail, fail, fail);
+            }
+            var result = status;
+            runOnUiThread(() -> {
+                if (dialog.isShowing() && !isDestroyed()) {
+                    showPatchState(worker, result.worker());
+                    showPatchState(mvt, result.mvt());
+                    showPatchState(transitions, result.transitions());
+                    showPatchState(recents, result.recents());
+                }
+            });
+        }, "magisk-active-patches").start();
+    }
+
+    private TextView patchRow(LinearLayout panel, String label) {
+        var row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(44));
+        panel.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        row.addView(text(label, 15, foreground), new LinearLayout.LayoutParams(0, -2, 1));
+        var badge = text("", 13, foreground);
+        badge.setGravity(Gravity.CENTER);
+        badge.setMinimumWidth(dp(68));
+        badge.setPadding(dp(10), dp(4), dp(10), dp(4));
+        var badgeLayout = new LinearLayout.LayoutParams(-2, -2);
+        badgeLayout.setMarginStart(dp(8));
+        row.addView(badge, badgeLayout);
+        showPatchState(badge, MagiskRefreshModule.PatchState.PENDING);
+        return badge;
+    }
+
+    private void showPatchState(TextView badge, MagiskRefreshModule.PatchState state) {
+        boolean darkSurface = Color.luminance(container) < 0.4f;
+        int light = switch (state) {
+            case OK -> 0xffc7ecc2;
+            case PENDING -> 0xffffe39e;
+            case FAIL -> 0xffffc5be;
+        };
+        int dark = switch (state) {
+            case OK -> 0xff254429;
+            case PENDING -> 0xff513b09;
+            case FAIL -> 0xff572a28;
+        };
+        badge.setText(switch (state) {
+            case OK -> "OK";
+            case PENDING -> "Pending";
+            case FAIL -> "Fail";
+        });
+        badge.setTextColor(darkSurface ? light : dark);
+        badge.setBackground(shape(darkSurface ? dark : light, 16));
     }
 
     private void updateOverlaySwitch() {
@@ -364,13 +455,8 @@ public final class MainActivity extends Activity {
         new Thread(() -> {
             try {
                 String action = target == null ? "status" : target ? "enable" : "disable";
-                var state = MagiskRefreshModule.request(this, action, rate);
-                String notice = null;
-                if (state.mvtPatched() != null) {
-                    notice = state.mvtPatched() ? "MVT patched successfully" : "MVT patch failed";
-                }
-                String result = notice;
-                runOnUiThread(() -> finishRefreshUnlock(state.enabled(), result));
+                boolean enabled = MagiskRefreshModule.request(this, action, rate);
+                runOnUiThread(() -> finishRefreshUnlock(enabled, null));
             } catch (Exception failure) {
                 Log.w("FramerateUnlocker", "Could not update the Magisk refresh worker", failure);
                 runOnUiThread(() -> finishRefreshUnlock(refreshUnlockEnabled,
