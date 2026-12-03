@@ -3,6 +3,7 @@ MODDIR=${0%/*}
 RUNTIME=/data/local/shewi-op-refresh
 RUN_LOCK=/data/adb/shewi_op_refresh_run.lock
 PEAK=peak_refresh_rate
+RECENTS=shewi_op_tweaks_recents_vote
 
 restore_peak() {
     [ -f "$RUNTIME/peak" ] || return 0
@@ -20,6 +21,11 @@ restore_peak() {
     rm -f "$RUNTIME/peak"
 }
 
+restore_state() {
+    settings --user 0 delete secure "$RECENTS" >/dev/null
+    restore_peak
+}
+
 if [ "${1:-start}" = stop ]; then
     [ -d "$RUNTIME" ] || exit 0
     [ ! -L "$RUNTIME" ] && [ "$(stat -c '%u:%g:%a' "$RUNTIME")" = "0:1000:750" ] || exit 1
@@ -31,7 +37,7 @@ if [ "${1:-start}" = stop ]; then
         [ "$tries" -lt 25 ] || exit 1
         sleep 1
     done
-    restore_peak
+    restore_state
     exit $?
 fi
 
@@ -63,13 +69,20 @@ cp "$MODDIR/worker.jar" "$RUNTIME/worker.jar" &&
     chown 0:1000 "$RUNTIME/worker.jar" &&
     chmod 0640 "$RUNTIME/worker.jar" || exit 1
 
-restore_peak || exit 1
-trap 'restore_peak' EXIT
+restore_state || exit 1
+trap 'restore_state' EXIT
 previous=$(settings --user 0 get system "$PEAK") || exit 1
 if [ "$previous" = null ] || awk -v previous="$previous" -v rate="$rate" 'BEGIN { exit !(previous < rate) }'; then
     printf '%s\n%s\n' "$previous" "$rate.0" > "$RUNTIME/peak" || exit 1
     settings --user 0 put system "$PEAK" "$rate.0" || exit 1
 fi
+
+# The Launcher also checks for the live vote so a stale marker cannot override its policy
+boot=$(settings get global boot_count)
+case "$boot" in
+    ''|*[!0-9]*) ;;
+    *) settings --user 0 put secure "$RECENTS" "$boot:$rate" ;;
+esac
 
 # The root supervisor keeps the launch lock and restores the Android peak on worker exit
 su 1000 -c "CLASSPATH=$RUNTIME/worker.jar /system/bin/app_process /system/bin dev.shewisoptweaks.FramerateCommand $rate.0 $RUNTIME/stop" < /dev/null

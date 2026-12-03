@@ -26,10 +26,13 @@ This is a personnal project and may not have a broad compatibility. The app does
 
 - **Active Apps Mod**: add a three-dot button between Edit and Settings in **splitted** Quick Settings to see active apps.
 
-- **Framerate Unlocker**: through a Magisk module, let you use your display's max refresh rate system wide while preserving native LTPO. Attempts to fix MVT's 55 Hz cadence as well, allowing for a stutter free video playback at 30 and 60FPS.  
-It does not solve the poor frame pacing on 50FPS videos, but this is not caused by the unlocker. Forcing max refresh rate would help to mitigate this issue.
+- **Framerate Unlocker**: use your display's max refresh rate system wide while preserving native LTPO. The feature will attempt to:
+    - Create a Magisk module that starts a `FramerateCommand` java worker. Its goal is to request the display’s maximum refresh rate to `oplusscreenmode` if conditions are met (the device is interactive, Battery Saver is off, and the thermal status is below critical), and release it otherwise.  
+    This approach has the advantage to let ColorOS dynamically adjust framerate and LTPO, while being invisible to the user.
+    - Fix MVT's 55 Hz cadence as well, allowing for a stutter free video playback at 30 and 60FPS.
+    - Overwrite `enableAppSwitchBoost` in ColorOS' native refresh rate policies and Intercepts the Luncher's 120Hz "`LauncherBooster`" request to prevent overwriting when switching apps.
 
-  By default, ColorOS' LTPO timing table under `/sys/firmware/devicetree/base` may keep the display at around 30Hz (`max/5` it seems) instead of 1Hz even when the screen is still. Thus, if the panel supports 1Hz in that mode and the screen is bright enough, the app lets it idle at 1Hz by overwriting the virtual file `/sys/kernel/oplus_display/min_fps`, or fallback lowest supported step between 30 and 60 Hz.
+    It does not solve the poor frame pacing on 50FPS videos, but this is not caused by the unlocker. Forcing max refresh rate would help to mitigate this issue (not planned feature though).
 
 ## Screenshots
 

@@ -24,7 +24,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 public final class MagiskRefreshModule {
     // Reuse the module ID so Magisk replaces older XML-based installs at the next boot
     private static final String ID = "shewi_native_refresh_test";
-    private static final int MODULE_VERSION = 7;
+    private static final int MODULE_VERSION = 12;
     private static final Path MAGISK = Path.of("/data/adb");
     private static final Path ACTIVE = MAGISK.resolve("modules").resolve(ID);
     private static final Path PENDING = MAGISK.resolve("modules_update").resolve(ID);
@@ -127,16 +127,22 @@ public final class MagiskRefreshModule {
                         StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
             }
         }
-        if (current(selected)) {
-            var stop = new ProcessBuilder("/system/bin/sh", selected.resolve("service.sh").toString(), "stop")
-                    .redirectErrorStream(true).start();
-            try {
-                if (!stop.waitFor(30, TimeUnit.SECONDS) || stop.exitValue() != 0) {
-                    throw new IOException("Could not stop the Magisk refresh worker.");
-                }
-            } finally {
-                stop.destroy();
+        stopWorker(selected);
+    }
+
+    private static void stopWorker(Path module) throws IOException, InterruptedException {
+        if (!present(module) || !Files.isRegularFile(module.resolve("worker.jar"), LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
+
+        var stop = new ProcessBuilder("/system/bin/sh", module.resolve("service.sh").toString(), "stop")
+                .redirectErrorStream(true).start();
+        try {
+            if (!stop.waitFor(30, TimeUnit.SECONDS) || stop.exitValue() != 0) {
+                throw new IOException("Could not stop the Magisk refresh worker.");
             }
+        } finally {
+            stop.destroy();
         }
     }
 
@@ -145,7 +151,9 @@ public final class MagiskRefreshModule {
             throw new IOException("No supported display mode above 120 Hz was found.");
         }
         Path module = module();
-        if (!current(module) || !Files.readString(module.resolve("rate")).strip().equals(Integer.toString(rate))) {
+        boolean replacing = !current(module)
+                || !Files.readString(module.resolve("rate")).strip().equals(Integer.toString(rate));
+        if (replacing) {
             install(apk, rate);
             module = module();
         }
@@ -161,6 +169,9 @@ public final class MagiskRefreshModule {
         }
 
         try {
+            if (replacing) {
+                stopWorker(module);
+            }
             if (!running()) {
                 Files.deleteIfExists(RUNTIME.resolve("status"));
                 new ProcessBuilder("/system/bin/setsid", "/system/bin/sh", module.resolve("service.sh").toString())
@@ -242,6 +253,8 @@ public final class MagiskRefreshModule {
                     description=Adaptive high refresh rate managed from Shewi's OP Tweaks
                     """.formatted(ID, MODULE_VERSION, MODULE_VERSION);
             add(zip, "module.prop", properties.getBytes(UTF_8));
+            add(zip, "post-fs-data.sh", asset(source, "refresh-post-fs-data.sh"));
+            add(zip, "refresh-transition.awk", asset(source, "refresh-transition.awk"));
             add(zip, "service.sh", asset(source, "refresh-service.sh"));
             add(zip, "uninstall.sh", asset(source, "refresh-uninstall.sh"));
             add(zip, "skip_mount", new byte[0]);
@@ -265,7 +278,7 @@ public final class MagiskRefreshModule {
             throw new IOException("The Magisk refresh script is missing from the APK.");
         }
         try (var input = apk.getInputStream(entry)) {
-            return input.readAllBytes();
+            return new String(input.readAllBytes(), UTF_8).replace("\r\n", "\n").getBytes(UTF_8);
         }
     }
 

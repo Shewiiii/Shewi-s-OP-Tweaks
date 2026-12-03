@@ -76,7 +76,8 @@ public final class MainActivity extends Activity {
     private boolean refreshUnlockEnabled;
     private boolean refreshUnlockBusy;
     private Switch refreshRateOverlay;
-    private final SharedPreferences.OnSharedPreferenceChangeListener overlayListener = (preferences, key) -> refreshOverlaySwitch();
+    private final SharedPreferences.OnSharedPreferenceChangeListener overlayListener = (preferences,
+            key) -> refreshOverlaySwitch();
     private Button pinButton;
     private boolean shelfUpdating;
     private boolean editorDirty;
@@ -300,7 +301,8 @@ public final class MainActivity extends Activity {
         int rate = MagiskRefreshModule.supportedRate(this);
         String label = rate > 0 ? "Unlock " + rate + " Hz system-wide" : "Unlock maximum refresh rate system-wide";
         String description = rate > 0
-                ? "Runs through Magisk and starts at boot. Uses ColorOS adaptive refresh and attempts to patch MVT's 55Hz cadence."
+                ? "Runs a Magisk and starts at boot and preserve ColorOS' native adaptive refresh rate. Attempts to patch MVT's 55Hz cadence as well."
+                        + " On compatible builds, reboot after toggling to apply or remove the app-switch refresh-rate patch."
                 : "No supported display mode above 120 Hz was found.";
 
         framerateToggle = settingsSwitch(label);

@@ -14,6 +14,7 @@ public final class FramerateCommand {
     static final String READY = "FRAMERATE_READY ";
     static final String ERROR = "FRAMERATE_ERROR ";
     private static final long POWER_CHECK_MS = 1_000;
+    private static final int STARTUP_ATTEMPTS = 4;
 
     public static void main(String[] args) {
         try {
@@ -37,7 +38,16 @@ public final class FramerateCommand {
                 return;
             }
 
-            refresh.setAllowed(power.allowsBoost());
+            for (int attempt = 1; !refresh.setAllowed(power.allowsBoost()); attempt++) {
+                if (attempt == STARTUP_ATTEMPTS) {
+                    throw new IOException("ColorOS did not accept the adaptive display request.");
+                }
+                Thread.sleep(POWER_CHECK_MS);
+                if (Files.exists(stop)) {
+                    return;
+                }
+            }
+
             System.out.println(READY + cadence.apply());
             while (!Files.exists(stop)) {
                 Thread.sleep(POWER_CHECK_MS);
@@ -105,29 +115,33 @@ public final class FramerateCommand {
             request.putBinder("deathBinder", new Binder());
         }
 
-        void setAllowed(boolean allowed) throws ReflectiveOperationException, IOException {
-            if (allowed == active) {
-                return;
+        boolean setAllowed(boolean allowed) throws ReflectiveOperationException {
+            if (!allowed && !active) {
+                return true;
             }
 
             var existing = (Bundle) getVote.invoke(screenMode, APP_REQUEST_PRIORITY);
-            if (allowed && existing != null) {
-                throw new IOException("Another app already has a ColorOS display request at this priority.");
+            // ColorOS can clear the vote during screen-off or reject a repeat release
+            active &= matches(existing);
+            if (allowed == active) {
+                return true;
             }
-            if (!allowed && existing != null && Float.compare(rate, existing.getFloat("targetRate")) != 0) {
-                active = false;
-                return;
+            if (allowed && existing != null) {
+                return false;
             }
 
-            if (!Boolean.TRUE.equals(requestRate.invoke(
-                    screenMode, APP_REQUEST_PRIORITY, allowed ? 1 : 0, rate, request))) {
-                throw new IOException("ColorOS rejected the adaptive display request.");
-            }
-            active = allowed;
+            // Mode selection can fail while the display powers down even if the request changed
+            requestRate.invoke(screenMode, APP_REQUEST_PRIORITY, allowed ? 1 : 0, rate, request);
+            active = matches((Bundle) getVote.invoke(screenMode, APP_REQUEST_PRIORITY));
+            return allowed == active;
+        }
+
+        private boolean matches(Bundle vote) {
+            return vote != null && Float.compare(rate, vote.getFloat("targetRate")) == 0;
         }
 
         @Override
-        public void close() throws ReflectiveOperationException, IOException {
+        public void close() throws ReflectiveOperationException {
             setAllowed(false);
         }
     }
