@@ -1,4 +1,4 @@
-package dev.shewisoptweaks.pillkiller;
+package dev.shewisoptweaks.capsulekiller;
 
 record SwipeStart(long downTime, int pointer, float x, float y, float slop) {
     boolean matches(long eventDownTime, int eventPointer) {

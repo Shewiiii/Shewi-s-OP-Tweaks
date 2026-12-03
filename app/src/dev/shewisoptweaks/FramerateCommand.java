@@ -34,26 +34,26 @@ public final class FramerateCommand {
     private static void run(float rate, Path stop) throws Exception {
         var power = new PowerState();
         try (var cadence = new MvtCadence(); var refresh = new NativeRefresh(rate)) {
-            if (Files.exists(stop)) {
-                return;
-            }
-
-            for (int attempt = 1; !refresh.setAllowed(power.allowsBoost()); attempt++) {
-                if (attempt == STARTUP_ATTEMPTS) {
-                    throw new IOException("ColorOS did not accept the adaptive display request.");
-                }
-                Thread.sleep(POWER_CHECK_MS);
-                if (Files.exists(stop)) {
-                    return;
-                }
-            }
-
-            System.out.println(READY + cadence.apply());
+            Boolean previousPowerSaver = null;
+            boolean ready = false;
+            int attempts = 0;
             while (!Files.exists(stop)) {
-                Thread.sleep(POWER_CHECK_MS);
-                if (!Files.exists(stop)) {
-                    refresh.setAllowed(power.allowsBoost());
+                boolean powerSaver = power.isPowerSaving();
+                if (previousPowerSaver == null || powerSaver != previousPowerSaver) {
+                    System.out.println(powerSaver ? "FRAMERATE_POWER_SAVE on" : "FRAMERATE_POWER_SAVE off");
+                    previousPowerSaver = powerSaver;
                 }
+
+                boolean accepted = refresh.setAllowed(!powerSaver && power.allowsBoost());
+                if (!ready) {
+                    if (accepted) {
+                        System.out.println(READY + cadence.apply());
+                        ready = true;
+                    } else if (++attempts == STARTUP_ATTEMPTS) {
+                        throw new IOException("ColorOS did not accept the adaptive display request.");
+                    }
+                }
+                Thread.sleep(POWER_CHECK_MS);
             }
         }
     }
@@ -88,9 +88,12 @@ public final class FramerateCommand {
             thermalStatus = thermalApi.getMethod("getCurrentThermalStatus");
         }
 
+        boolean isPowerSaving() throws ReflectiveOperationException {
+            return Boolean.TRUE.equals(powerSave.invoke(power));
+        }
+
         boolean allowsBoost() throws ReflectiveOperationException {
             return Boolean.TRUE.equals(interactive.invoke(power))
-                    && !Boolean.TRUE.equals(powerSave.invoke(power))
                     && (int) thermalStatus.invoke(thermal) < PowerManager.THERMAL_STATUS_CRITICAL;
         }
     }

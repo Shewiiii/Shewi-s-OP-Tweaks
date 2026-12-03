@@ -21,6 +21,14 @@ restore_peak() {
     rm -f "$RUNTIME/peak"
 }
 
+apply_peak() {
+    previous=$(settings --user 0 get system "$PEAK") || return 1
+    if [ "$previous" = null ] || awk -v previous="$previous" -v rate="$rate" 'BEGIN { exit !(previous < rate) }'; then
+        printf '%s\n%s\n' "$previous" "$rate.0" > "$RUNTIME/peak" || return 1
+        settings --user 0 put system "$PEAK" "$rate.0" || return 1
+    fi
+}
+
 restore_state() {
     settings --user 0 delete secure "$RECENTS" >/dev/null
     restore_peak
@@ -71,12 +79,6 @@ cp "$MODDIR/worker.jar" "$RUNTIME/worker.jar" &&
 
 restore_state || exit 1
 trap 'restore_state' EXIT
-previous=$(settings --user 0 get system "$PEAK") || exit 1
-if [ "$previous" = null ] || awk -v previous="$previous" -v rate="$rate" 'BEGIN { exit !(previous < rate) }'; then
-    printf '%s\n%s\n' "$previous" "$rate.0" > "$RUNTIME/peak" || exit 1
-    settings --user 0 put system "$PEAK" "$rate.0" || exit 1
-fi
-
 # The Launcher also checks for the live vote so a stale marker cannot override its policy
 boot=$(settings get global boot_count)
 case "$boot" in
@@ -84,5 +86,22 @@ case "$boot" in
     *) settings --user 0 put secure "$RECENTS" "$boot:$rate" ;;
 esac
 
-# The root supervisor keeps the launch lock and restores the Android peak on worker exit
-su 1000 -c "CLASSPATH=$RUNTIME/worker.jar /system/bin/app_process /system/bin dev.shewisoptweaks.FramerateCommand $rate.0 $RUNTIME/stop" < /dev/null
+# Follow the worker's power state without polling settings from a second process
+su 1000 -c "CLASSPATH=$RUNTIME/worker.jar /system/bin/app_process /system/bin dev.shewisoptweaks.FramerateCommand $rate.0 $RUNTIME/stop" < /dev/null 2>&1 |
+    while IFS= read -r line; do
+        case "$line" in
+            'FRAMERATE_POWER_SAVE on')
+                if ! restore_peak; then
+                    echo "FRAMERATE_ERROR Could not restore the Android peak refresh rate."
+                    touch "$RUNTIME/stop"
+                fi
+                ;;
+            'FRAMERATE_POWER_SAVE off')
+                if ! apply_peak; then
+                    echo "FRAMERATE_ERROR Could not apply the Android peak refresh rate."
+                    touch "$RUNTIME/stop"
+                fi
+                ;;
+            *) printf '%s\n' "$line" ;;
+        esac
+    done

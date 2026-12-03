@@ -1,4 +1,4 @@
-package dev.shewisoptweaks.pillkiller;
+package dev.shewisoptweaks.capsulekiller;
 
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
@@ -22,7 +22,7 @@ public final class LockScreenHook implements IXposedHookLoadPackage {
     private static final String NOTIFICATION_PACKAGE = SYSTEM_UI + ".statusbar.notification.";
     private static final int KEYGUARD = 1;
     private static final int SHADE_LOCKED = 2;
-    private static final String CANCELLED_DISPATCH = "pill_killer.cancelled_dispatch";
+    private static final String CANCELLED_DISPATCH = "capsule_killer.cancelled_dispatch";
 
     private final WeakHashMap<View, CardSwipe> touches = new WeakHashMap<>();
     private boolean loggedRuntimeFailure;
@@ -38,16 +38,16 @@ public final class LockScreenHook implements IXposedHookLoadPackage {
 
         try {
             install(new FirmwareMethods(param.classLoader));
-            XposedBridge.log("Pill Killer: lock-screen pop gesture loaded");
+            XposedBridge.log("Capsule Killer: lock-screen pop gesture loaded");
         } catch (Throwable failure) {
             logFailure("card hook installation", failure);
         }
 
         try {
             new LockScreenCapsuleHook(param.classLoader).install();
-            XposedBridge.log("Pill Killer: lock-screen capsule hook loaded");
+            XposedBridge.log("Capsule Killer: lock-screen capsule hook loaded");
         } catch (Throwable failure) {
-            logFailure("pill hook installation", failure);
+            logFailure("capsule hook installation", failure);
         }
     }
 
@@ -57,7 +57,7 @@ public final class LockScreenHook implements IXposedHookLoadPackage {
             new LockScreenCapsuleHook(loader);
             return true;
         } catch (ReflectiveOperationException | LinkageError failure) {
-            XposedBridge.log("Pill Killer: structural compatibility failed ("
+            XposedBridge.log("Capsule Killer: structural compatibility failed ("
                     + failure.getClass().getSimpleName() + ")");
             return false;
         }
@@ -235,7 +235,7 @@ public final class LockScreenHook implements IXposedHookLoadPackage {
             stack.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
             if (!loggedPop) {
                 loggedPop = true;
-                XposedBridge.log("Pill Killer: used the native tray pop on the lock screen");
+                XposedBridge.log("Capsule Killer: used the native tray pop on the lock screen");
             }
         }
     }
@@ -294,7 +294,7 @@ public final class LockScreenHook implements IXposedHookLoadPackage {
     }
 
     static void logFailure(String stage, Throwable failure) {
-        XposedBridge.log("Pill Killer: " + stage + " passed through ("
+        XposedBridge.log("Capsule Killer: " + stage + " passed through ("
                 + failure.getClass().getSimpleName() + ")");
     }
 

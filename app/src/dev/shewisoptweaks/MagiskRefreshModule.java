@@ -25,7 +25,7 @@ public final class MagiskRefreshModule {
     // Reuse the module ID so Magisk replaces older XML-based installs at the next
     // boot
     private static final String ID = "shewi_native_refresh_test";
-    private static final int MODULE_VERSION = 12;
+    private static final int MODULE_VERSION = 13;
     private static final Path MAGISK = Path.of("/data/adb");
     private static final Path ACTIVE = MAGISK.resolve("modules").resolve(ID);
     private static final Path PENDING = MAGISK.resolve("modules_update").resolve(ID);
@@ -84,7 +84,15 @@ public final class MagiskRefreshModule {
                     var ignored = file.lock()) {
                 switch (args[0]) {
                     case "patches" -> System.out.println(patchStatus());
-                    case "status" -> System.out.println(enabled(module()) ? "enabled" : "disabled");
+                    case "status" -> {
+                        Path selected = module();
+                        if (enabled(selected) && Files.readAllLines(selected.resolve("module.prop"))
+                                .contains("versionCode=12") && Integer.parseInt(args[2]) > 120) {
+                            enable(Path.of(args[1]), Integer.parseInt(args[2]));
+                        } else {
+                            System.out.println(enabled(selected) ? "enabled" : "disabled");
+                        }
+                    }
                     case "enable" -> enable(Path.of(args[1]), Integer.parseInt(args[2]));
                     case "disable" -> {
                         disable();
@@ -175,7 +183,8 @@ public final class MagiskRefreshModule {
     }
 
     private static boolean enabled(Path module) throws IOException {
-        return current(module) && !Files.exists(module.resolve("remove")) && !Files.exists(module.resolve("disable"))
+        return present(module) && Files.isRegularFile(module.resolve("worker.jar"), LinkOption.NOFOLLOW_LINKS)
+                && !Files.exists(module.resolve("remove")) && !Files.exists(module.resolve("disable"))
                 && !Files.exists(ACTIVE.resolve("remove")) && !Files.exists(ACTIVE.resolve("disable"));
     }
 

@@ -43,7 +43,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.Toast;
-import dev.shewisoptweaks.pillkiller.LockScreenSettings;
+import dev.shewisoptweaks.capsulekiller.LockScreenSettings;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -280,9 +280,9 @@ public final class MainActivity extends Activity {
     }
 
     private void addLockScreenSection() {
-        var card = settingsCard("Pill Killer");
+        var card = settingsCard("Capsule Killer");
         addSystemUiSwitch(card, "Swipe down to expand notifications", LockScreenSettings.KEY,
-                "System UI scope in Vector required.",
+                "Prevents entirely notifications from hiding in a small capsule at the bottom when swiping down on the lockscreen, and restores the epxand behavior. A System UI scope in Vector required.",
                 SystemUiSettings.Mod.PILL_KILLER);
     }
 

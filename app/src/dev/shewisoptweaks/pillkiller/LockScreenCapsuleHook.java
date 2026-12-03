@@ -1,4 +1,4 @@
-package dev.shewisoptweaks.pillkiller;
+package dev.shewisoptweaks.capsulekiller;
 
 import android.app.AndroidAppHelper;
 import android.content.Context;
@@ -51,7 +51,7 @@ final class LockScreenCapsuleHook {
                     }
                     if (!loggedRedirect) {
                         loggedRedirect = true;
-                        XposedBridge.log("Pill Killer: kept notifications in the lock-screen stack");
+                        XposedBridge.log("Capsule Killer: kept notifications in the lock-screen stack");
                     }
                 } catch (Throwable failure) {
                     logFailure(failure);
@@ -66,11 +66,11 @@ final class LockScreenCapsuleHook {
                     return;
                 }
                 try {
-                    // Enabling Pill Killer can leave a capsule from the previous lock-screen
+                    // Enabling Capsule Killer can leave a capsule from the previous lock-screen
                     // session
                     if (isEnabled() && (int) currentState.invoke(param.thisObject) == CAPSULE) {
                         transition.invoke(param.thisObject, false, TOP_STACK,
-                                "Pill Killer enabled", DEFAULT_STATE_REASON, null);
+                                "Capsule Killer enabled", DEFAULT_STATE_REASON, null);
                     }
                 } catch (Throwable failure) {
                     logFailure(failure);

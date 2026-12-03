@@ -1,4 +1,4 @@
-package dev.shewisoptweaks.pillkiller;
+package dev.shewisoptweaks.capsulekiller;
 
 import android.content.Context;
 

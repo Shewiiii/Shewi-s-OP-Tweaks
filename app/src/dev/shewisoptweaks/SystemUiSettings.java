@@ -56,7 +56,7 @@ public final class SystemUiSettings {
         }
         try {
             return switch (mod) {
-                case PILL_KILLER -> supportsPillKiller(loader);
+                case PILL_KILLER -> supportsCapsuleKiller(loader);
                 case ACTIVE_APPS -> supportsActiveApps(loader);
                 case NOTIFICATIONS -> lockscreenPostedBeforeLockCheck(loader).getReturnType()
                         == boolean.class && lockscreenNotificationVisibility(loader).getReturnType()
@@ -83,7 +83,7 @@ public final class SystemUiSettings {
         return method(provider, "shouldHideNotification", entry);
     }
 
-    private static boolean supportsPillKiller(ClassLoader loader)
+    private static boolean supportsCapsuleKiller(ClassLoader loader)
             throws ReflectiveOperationException {
         String notification = SYSTEM_UI + ".statusbar.notification.";
         Class<?> window = loader.loadClass(SYSTEM_UI + ".shade.NotificationShadeWindowView");

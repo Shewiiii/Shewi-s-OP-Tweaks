@@ -170,7 +170,7 @@ def build_apk(sdk: Path, work: Path) -> Path:
             "java",
             "-classpath",
             classpath,
-            "dev.shewisoptweaks.pillkiller.SwipeStartTest",
+            "dev.shewisoptweaks.capsulekiller.SwipeStartTest",
         )
 
     run(

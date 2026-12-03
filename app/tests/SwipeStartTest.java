@@ -1,4 +1,4 @@
-package dev.shewisoptweaks.pillkiller;
+package dev.shewisoptweaks.capsulekiller;
 
 public final class SwipeStartTest {
     public static void main(String[] args) {
@@ -16,7 +16,7 @@ public final class SwipeStartTest {
         check(start.releaseVelocity(565, 190) > 1800f, "a short flick can pop without a move event");
         check(start.releaseVelocity(565, 1450) < 125f, "the same distance at low speed stays slow");
         check(start.releaseVelocity(400, 100) == 0f, "a zero-duration event has no velocity");
-        System.out.println("Pill Killer swipe tests passed");
+        System.out.println("Capsule Killer swipe tests passed");
     }
 
     private static void check(boolean passed, String test) {
