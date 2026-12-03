@@ -174,6 +174,11 @@ def build_apk(sdk: Path, work: Path) -> Path:
             "dev.shewisoptweaks.capsulekiller.SwipeStartTest",
         )
 
+    class_archive = work / "classes.jar"
+    with ZipFile(class_archive, "w", compression=ZIP_DEFLATED) as archive:
+        for path in sorted(classes.rglob("*.class")):
+            archive.write(path, path.relative_to(classes).as_posix())
+
     run(
         tool(sdk, "d8"),
         "--min-api",
@@ -184,7 +189,7 @@ def build_apk(sdk: Path, work: Path) -> Path:
         api,
         "--output",
         dex,
-        *sorted(classes.rglob("*.class")),
+        class_archive,
     )
     with ZipFile(unsigned, "a", compression=ZIP_DEFLATED) as archive:
         for path in sorted(dex.glob("classes*.dex")):
