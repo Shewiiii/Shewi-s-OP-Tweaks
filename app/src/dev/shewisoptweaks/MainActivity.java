@@ -488,11 +488,9 @@ public final class MainActivity extends Activity {
     private void addShelfSection() {
         var card = settingsCard("Shelf Mod");
         disableDiscover = settingsSwitch("Disable Google Discover");
-        enableShelf = settingsSwitch("Use OnePlus Shelf");
+        enableShelf = settingsSwitch("Replace by OnePlus Shelf");
         card.addView(disableDiscover);
         card.addView(enableShelf);
-        card.addView(
-                text("Disable Google Discover to use Shelf.", 14, supporting));
 
         disableDiscover.setOnClickListener(view -> updateShelfMode(disableDiscover.isChecked()
                 ? ShelfSettings.Mode.DISABLED
