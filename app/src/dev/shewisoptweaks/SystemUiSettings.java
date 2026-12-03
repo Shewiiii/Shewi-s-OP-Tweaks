@@ -13,11 +13,15 @@ import java.lang.reflect.Method;
 public final class SystemUiSettings {
     public static final String ACTIVE_APPS_KEY = "shewi_op_tweaks_split_active_apps";
 
+    public static final String KEEP_LOCKSCREEN_NOTIFICATIONS_KEY =
+            "shewi_op_tweaks_keep_lockscreen_notifications";
+
     private static final String SYSTEM_UI = "com.android.systemui";
 
     public enum Mod {
         PILL_KILLER,
-        ACTIVE_APPS
+        ACTIVE_APPS,
+        NOTIFICATIONS
     }
 
     public static boolean supportsBasicSystemUi(ApplicationInfo app) {
@@ -51,12 +55,32 @@ public final class SystemUiSettings {
             return false;
         }
         try {
-            return mod == Mod.PILL_KILLER
-                    ? supportsPillKiller(loader)
-                    : supportsActiveApps(loader);
+            return switch (mod) {
+                case PILL_KILLER -> supportsPillKiller(loader);
+                case ACTIVE_APPS -> supportsActiveApps(loader);
+                case NOTIFICATIONS -> lockscreenPostedBeforeLockCheck(loader).getReturnType()
+                        == boolean.class && lockscreenNotificationVisibility(loader).getReturnType()
+                        == boolean.class;
+            };
         } catch (ReflectiveOperationException | LinkageError failure) {
             return false;
         }
+    }
+
+    public static Method lockscreenPostedBeforeLockCheck(ClassLoader loader)
+            throws ReflectiveOperationException {
+        Class<?> debug = loader.loadClass(
+                "com.oplus.systemui.notification.debug.OplusNotificationDebug");
+        return method(debug, "getSkipCheckPostedBeforeLock");
+    }
+
+    public static Method lockscreenNotificationVisibility(ClassLoader loader)
+            throws ReflectiveOperationException {
+        Class<?> provider = loader.loadClass(
+                "com.oplus.systemui.statusbar.notification.interruption."
+                        + "OplusKeyguardNotificationVisibilityProviderExImpl");
+        Class<?> entry = loader.loadClass(SYSTEM_UI + ".statusbar.notification.collection.NotificationEntry");
+        return method(provider, "shouldHideNotification", entry);
     }
 
     private static boolean supportsPillKiller(ClassLoader loader)

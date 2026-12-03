@@ -219,6 +219,7 @@ public final class MainActivity extends Activity {
         status.setPadding(dp(2), dp(12), 0, 0);
         content.addView(status);
         addLockScreenSection();
+        addNotificationsSection();
         addShelfSection();
         addActiveAppsSection();
         addFramerateSection();
@@ -287,6 +288,14 @@ public final class MainActivity extends Activity {
         addSystemUiSwitch(card, "Swipe down to expand notifications", LockScreenSettings.KEY,
                 "System UI scope in Vector required.",
                 SystemUiSettings.Mod.PILL_KILLER);
+    }
+
+    private void addNotificationsSection() {
+        var card = settingsCard("Notifications Mod");
+        addSystemUiSwitch(card, "Keep notifications alive on the lockscreen",
+                SystemUiSettings.KEEP_LOCKSCREEN_NOTIFICATIONS_KEY,
+                "System UI scope in Vector required.",
+                SystemUiSettings.Mod.NOTIFICATIONS);
     }
 
     private void addActiveAppsSection() {
@@ -605,22 +614,20 @@ public final class MainActivity extends Activity {
     }
 
     private void checkSystemUiSupport() {
-        if (systemUiSupported.containsKey(SystemUiSettings.Mod.PILL_KILLER)
-                && systemUiSupported.containsKey(SystemUiSettings.Mod.ACTIVE_APPS)) {
+        var mods = SystemUiSettings.Mod.values();
+        if (systemUiSupported.size() == mods.length) {
             return;
         }
 
         new Thread(() -> {
-            boolean pillSupported = SystemUiSettings.supportsMod(
-                    this, SystemUiSettings.Mod.PILL_KILLER);
-            boolean activeAppsSupported = SystemUiSettings.supportsMod(
-                    this, SystemUiSettings.Mod.ACTIVE_APPS);
+            var supported = new EnumMap<SystemUiSettings.Mod, Boolean>(SystemUiSettings.Mod.class);
+            for (var mod : mods) {
+                supported.put(mod, SystemUiSettings.supportsMod(this, mod));
+            }
             runOnUiThread(() -> {
                 if (!isDestroyed()) {
-                    systemUiSupported.put(SystemUiSettings.Mod.PILL_KILLER, pillSupported);
-                    systemUiSupported.put(SystemUiSettings.Mod.ACTIVE_APPS, activeAppsSupported);
-                    Log.i("ShewiCompat", "Pill Killer=" + pillSupported
-                            + ", Active Apps=" + activeAppsSupported);
+                    systemUiSupported.putAll(supported);
+                    Log.i("ShewiCompat", "System UI: " + supported);
                     systemUiSwitches.forEach(this::refreshSystemUiSwitch);
                 }
             });
