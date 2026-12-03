@@ -37,9 +37,9 @@ This is a personnal project and may not have a broad compatibility. The app does
 ## Screenshots
 
 <p align="center">
-  <img src="docs/screenshot_top.jpg" alt="Top of the app" width="300">
-  <img src="docs/screenshot_bottom.jpg" alt="Bottom of the app" width="300">
-  <img src="docs/screenshot_active.jpg" alt="Active patches popup" width="300">
+  <img src="docs/screenshot_top.jpg" alt="Top of the app" width="250">
+  <img src="docs/screenshot_bottom.jpg" alt="Bottom of the app" width="250">
+  <img src="docs/screenshot_active.jpg" alt="Active patches popup" width="250">
 </p>
 
 ## Build
