@@ -1027,6 +1027,9 @@ public final class MainActivity extends Activity {
         new Thread(() -> {
             try {
                 var result = new JSONObject(RootPalette.run(this, args));
+                if (!args[0].equals("automatic")) {
+                    PaletteBootReceiver.watch(this);
+                }
                 var values = result.optJSONArray("colors");
                 String[] colors = values == null ? null : new String[fields.length];
                 if (colors != null) {

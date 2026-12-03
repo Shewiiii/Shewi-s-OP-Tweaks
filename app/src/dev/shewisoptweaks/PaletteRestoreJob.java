@@ -20,17 +20,26 @@ public final class PaletteRestoreJob extends JobService {
 
     private void restore(JobParameters params) {
         Thread current = Thread.currentThread();
+        boolean watching = false;
+        boolean retry = false;
         try {
-            RootPalette.run(this, "boot");
+            String command = params.getExtras().getString("command", "boot");
+            watching = RootPalette.run(this, command).equals("watch");
         } catch (InterruptedException stopped) {
             current.interrupt();
         } catch (IOException error) {
-            Log.w("AndroidMaterialYou", "Unable to restore the custom palette after boot", error);
+            Log.w("AndroidMaterialYou", "Unable to restore the saved palette", error);
+            retry = true;
         } finally {
+            boolean observe = watching;
+            boolean again = retry;
             main.post(() -> {
                 if (worker == current) {
                     worker = null;
-                    jobFinished(params, false);
+                    // Replacing the content job carries over changes observed while it was running
+                    if (!observe || !PaletteBootReceiver.watch(this)) {
+                        jobFinished(params, again);
+                    }
                 }
             });
         }

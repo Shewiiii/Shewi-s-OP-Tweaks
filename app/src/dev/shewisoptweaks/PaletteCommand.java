@@ -29,6 +29,11 @@ public final class PaletteCommand {
     private static final String MUTED_STYLE = "TONAL_SPOT";
     private static final String ACCENT = "android.theme.customization.accent_color";
     private static final String WALLPAPER = "home_wallpaper";
+    private static final String PINNED_COLORS = "pinnedColors";
+    private static final String MATERIAL_YOU = "material_you_overlay_enable";
+    private static final List<String> PIN_FIELDS = List.of(SOURCE, PALETTE, ACCENT, STYLE, MATERIAL_YOU,
+            "android.theme.customization.color_index", "android.theme.customization.color_both");
+    private static final Pattern THEME_SEED = Pattern.compile("(?i)#?(?:[0-9a-f]{6}|[0-9a-f]{8})");
     private static final String PRESET = "preset";
     private static final String LEGACY = "com.android.shell:AndroidMaterialYouCustom";
     private static final String OWNER = "com.android.shell:";
@@ -68,7 +73,7 @@ public final class PaletteCommand {
         Path directory = appStorage.resolve("root-palette");
         Path file = directory.resolve("state.json");
         String mode = args[1];
-        if (mode.equals("boot") && !Files.exists(file) && !Files.exists(PREVIOUS_STATE)
+        if (isRestore(mode) && !Files.exists(file) && !Files.exists(PREVIOUS_STATE)
                 && !Files.exists(LEGACY_STATE)) {
             return;
         }
@@ -87,10 +92,9 @@ public final class PaletteCommand {
                 System.out.println(readPreviousDraft());
                 return;
             }
-            if (mode.equals("boot")) {
-                if (state.optString("mode").equals("custom")) {
-                    int[] colors = readSeeds(state.getJSONArray("seeds"));
-                    apply("custom", colors, state, state.optBoolean("syncIcons"), file);
+            if (isRestore(mode)) {
+                if (restore(mode, state, file)) {
+                    System.out.println("watch");
                 }
                 return;
             }
@@ -114,6 +118,53 @@ public final class PaletteCommand {
             }
             System.out.println(apply(mode, seeds, state, syncIcons, file));
         }
+    }
+
+    private static boolean isRestore(String mode) {
+        return mode.equals("boot") || mode.equals("watch");
+    }
+
+    private static boolean restore(String mode, JSONObject state, Path file) throws Exception {
+        String savedMode = state.optString("mode");
+        if (savedMode.equals("custom")) {
+            int[] colors = readSeeds(state.getJSONArray("seeds"));
+            JSONObject theme = parseTheme(readTheme());
+            if (mode.equals("boot") || !theme.optString(SOURCE).equals(PRESET)
+                    || !theme.optString(PALETTE).equalsIgnoreCase(state.optString("seed"))
+                    || !theme.optString(STYLE).equals(MUTED_STYLE)
+                    || (theme.has(MATERIAL_YOU) && theme.optInt(MATERIAL_YOU) != 1)) {
+                apply("custom", colors, state, state.optBoolean("syncIcons"), file);
+            }
+            return true;
+        }
+        if (!savedMode.equals("pin")) {
+            return false;
+        }
+
+        JSONObject live = parseTheme(readTheme());
+        JSONObject saved = state.optJSONObject(PINNED_COLORS);
+        // Older pins saved their mode alone, so migrate only a palette still marked as pinned
+        if (saved == null && PRESET.equals(live.optString(SOURCE))
+                && THEME_SEED.matcher(live.optString(PALETTE)).matches()) {
+            saved = pinnedColors(live);
+            state.put(PINNED_COLORS, saved);
+            saveState(file, state);
+        }
+        if (saved != null && !pinnedColors(live).toString().equals(saved.toString())) {
+            for (String key : PIN_FIELDS) {
+                live.put(key, saved.opt(key));
+            }
+            writeTheme(live.toString());
+        }
+        return saved != null;
+    }
+
+    private static JSONObject pinnedColors(JSONObject theme) throws Exception {
+        JSONObject colors = new JSONObject();
+        for (String key : PIN_FIELDS) {
+            colors.put(key, theme.opt(key));
+        }
+        return colors;
     }
 
     private static JSONObject readState(Path file) throws Exception {
@@ -193,12 +244,12 @@ public final class PaletteCommand {
             String seed = PaletteColors.argb(seeds[0]);
             theme.put(PALETTE, seed);
             theme.put(ACCENT, seed);
-            if (theme.has("material_you_overlay_enable")) {
-                theme.put("material_you_overlay_enable", 1);
+            if (theme.has(MATERIAL_YOU)) {
+                theme.put(MATERIAL_YOU, 1);
             }
         } else if (mode.equals("pin")) {
             String seed = theme.optString(PALETTE);
-            if (!seed.matches("(?i)#?(?:[0-9a-f]{6}|[0-9a-f]{8})")) {
+            if (!THEME_SEED.matcher(seed).matches()) {
                 throw new IOException("Android has no wallpaper palette to pin. Apply the wallpaper again first.");
             }
             theme.put(SOURCE, PRESET);
@@ -281,6 +332,11 @@ public final class PaletteCommand {
                     colors.put(PaletteColors.hex(color));
                 }
                 result.put("colors", colors);
+            }
+            if (mode.equals("pin")) {
+                state.put(PINNED_COLORS, pinnedColors(observed));
+            } else {
+                state.remove(PINNED_COLORS);
             }
             state.put("mode", mode);
             state.put("syncIcons", syncIcons);
