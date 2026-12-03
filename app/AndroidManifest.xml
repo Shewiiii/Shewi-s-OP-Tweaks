@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="dev.shewisoptweaks"
-    android:versionCode="32"
-    android:versionName="0.8.2">
+    android:versionCode="33"
+    android:versionName="0.9">
     <uses-sdk android:minSdkVersion="35" android:targetSdkVersion="35" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -10,6 +10,9 @@
     <queries>
         <package android:name="dev.androidmaterialyou" />
         <package android:name="com.android.systemui" />
+        <intent>
+            <action android:name="android.settings.NOTIFICATION_HISTORY" />
+        </intent>
     </queries>
     <application
         android:allowBackup="false"
