@@ -22,11 +22,13 @@ This is a personnal project and may not have a broad compatibility. The app does
 
 - **Capsule Killer**: get rid of that stupid capsule when swiping down on the lockscreen, and restore the expand notifications behavior.
 
-- **Notifications mod**: keep notifications alive on the lockscreen, even if the phone has been unlocked.
+- **Notifications mod**:
+  - Keep notifications alive on the lockscreen, even if the phone has been unlocked.
+  - On the split notification tray: add a notification history shortcut
 
 - **Shelf Mod**: disable Google Discover on the home screen, and replace it by the Shelf if desired. Credit: [4U Tech](https://www.youtube.com/watch?v=YZWVgWuwLDg)
 
-- **Active Apps Mod**: add a three-dot button between Edit and Settings in **splitted** Quick Settings to see active apps.
+- **Active Apps Mod**: On the split notification tray, add a three-dot button to see active apps.
 
 - **Framerate Unlocker**: use your display's max refresh rate system wide while preserving native 1Hz LTPO. The feature will attempt to:
     - Create a module through the active root manager that starts a `FramerateCommand` java worker. Its goal is to request the display’s maximum refresh rate to `oplusscreenmode` if conditions are met (the device is interactive, Battery Saver is off, and the thermal status is below critical), and release it otherwise.
@@ -43,6 +45,7 @@ This is a personnal project and may not have a broad compatibility. The app does
   <img src="docs/screenshot_mid.jpg" alt="Bottom of the app" width="300">
   <img src="docs/screenshot_bottom.jpg" alt="Bottom of the app" width="300">
   <img src="docs/screenshot_active.jpg" alt="Active patches popup" width="300">
+  <img src="docs/notification_tray_top.jpg" alt="Active patches popup" width="300">
 </p>
 
 ## Build
