@@ -216,8 +216,8 @@ public final class MainActivity extends Activity {
         content.addView(status);
         addLockScreenSection();
         addNotificationsSection();
-        addShelfSection();
         addActiveAppsSection();
+        addShelfSection();
         addFramerateSection();
         addCreditFooter();
         showShelfMode(ShelfSettings.currentMode(getContentResolver()));
@@ -301,8 +301,8 @@ public final class MainActivity extends Activity {
 
     private void addActiveAppsSection() {
         var card = settingsCard("Active Apps Mod");
-        addSystemUiSwitch(card, "Show Active Apps in split Quick Settings", SystemUiSettings.ACTIVE_APPS_KEY,
-                "Adds a three dots icon between Edit in split Quick Settings. System UI scope in Vector required.",
+        addSystemUiSwitch(card, "Add Active Apps shortcut", SystemUiSettings.ACTIVE_APPS_KEY,
+                "Adds a three-dot button in the split notifications tray. System UI scope in Vector required.",
                 SystemUiSettings.Mod.ACTIVE_APPS);
     }
 

@@ -10,7 +10,7 @@ import android.view.View;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
-import dev.shewisoptweaks.notifications.NotificationHistorySupport;
+import dev.shewisoptweaks.notifications.NotificationTraySupport;
 
 public final class SystemUiSettings {
     public static final String ACTIVE_APPS_KEY = "shewi_op_tweaks_split_active_apps";
@@ -46,7 +46,11 @@ public final class SystemUiSettings {
             }
             Context systemUi = context.createPackageContext(
                     SYSTEM_UI, Context.CONTEXT_INCLUDE_CODE | Context.CONTEXT_IGNORE_SECURITY);
-            if (mod == Mod.NOTIFICATION_HISTORY && !NotificationHistorySupport.hasEntryPoint(systemUi)) {
+            if ((mod == Mod.ACTIVE_APPS || mod == Mod.NOTIFICATION_HISTORY)
+                    && !NotificationTraySupport.hasTrayResources(systemUi)) {
+                return false;
+            }
+            if (mod == Mod.NOTIFICATION_HISTORY && !NotificationTraySupport.hasHistoryEntry(systemUi)) {
                 return false;
             }
             return structuralSupport(systemUi.getClassLoader(), mod);
@@ -66,11 +70,11 @@ public final class SystemUiSettings {
         try {
             return switch (mod) {
                 case PILL_KILLER -> supportsCapsuleKiller(loader);
-                case ACTIVE_APPS -> supportsActiveApps(loader);
+                case ACTIVE_APPS -> NotificationTraySupport.supportsActiveApps(loader);
                 case NOTIFICATIONS -> lockscreenPostedBeforeLockCheck(loader).getReturnType()
                         == boolean.class && lockscreenNotificationVisibility(loader).getReturnType()
                         == boolean.class;
-                case NOTIFICATION_HISTORY -> NotificationHistorySupport.hasHeader(loader);
+                case NOTIFICATION_HISTORY -> NotificationTraySupport.supportsHistory(loader);
             };
         } catch (ReflectiveOperationException | LinkageError failure) {
             return false;
@@ -132,23 +136,6 @@ public final class SystemUiSettings {
                 String.class, int.class, android.os.Bundle.class);
         method(stateManager, "getExtState");
         method(stateManager, "onEnterKeyguard");
-        return true;
-    }
-
-    private static boolean supportsActiveApps(ClassLoader loader)
-            throws ReflectiveOperationException {
-        Class<?> header = loader.loadClass(
-                "com.oplus.systemui.plugins.qs.quickentrance.OplusQSQuickEntranceComponent");
-        method(header, "onInit");
-        field(header, "leftPlaceHolder");
-        method(header, "getEditBtnBackgroundProxy");
-        method(header, "refreshItemViewBackground$1");
-        Class<?> background = method(header, "getEditBtnBackgroundProxy").getReturnType();
-        method(background, "refreshViewBackground");
-        Field menu = field(header, "qsMoreButtonPopupWindowController");
-        Field dialog = field(menu.getType(), "fgsDialogController");
-        method(dialog.getType(), "getTitle");
-        method(dialog.getType(), "showDialog", View.class);
         return true;
     }
 

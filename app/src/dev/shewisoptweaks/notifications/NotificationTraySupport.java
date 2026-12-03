@@ -10,23 +10,35 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
-public final class NotificationHistorySupport {
+public final class NotificationTraySupport {
     static final String SYSTEM_UI = "com.android.systemui";
     private static final String HEADER = "com.oplus.systemui.separate.OplusQSSimpleHeader";
+    private static final String ACTIVE_APPS_DIALOG =
+            "com.oplus.systemui.plugins.qs.quickentrance.dialog.OplusQSFgsDialogController";
 
-    public static boolean hasEntryPoint(Context systemUi) {
+    public static boolean hasTrayResources(Context systemUi) {
         return resource(systemUi, "settings_button", "id") != 0
-                && resource(systemUi, "settings_button_container", "id") != 0
-                && resource(systemUi, "notif_footer_btn_history", "drawable") != 0
+                && resource(systemUi, "settings_button_container", "id") != 0;
+    }
+
+    public static boolean hasHistoryEntry(Context systemUi) {
+        return resource(systemUi, "notif_footer_btn_history", "drawable") != 0
                 && historyIntent().resolveActivity(systemUi.getPackageManager()) != null;
     }
 
-    public static boolean hasHeader(ClassLoader loader) throws ReflectiveOperationException {
-        resolveHeader(loader);
+    public static boolean supportsHistory(ClassLoader loader) throws ReflectiveOperationException {
+        var header = resolveHeader(loader);
+        resolveHistory(header.init().getDeclaringClass());
         return true;
     }
 
-    static Intent historyIntent() {
+    public static boolean supportsActiveApps(ClassLoader loader) throws ReflectiveOperationException {
+        resolveHeader(loader);
+        resolveActiveAppsDialog(loader);
+        return true;
+    }
+
+    private static Intent historyIntent() {
         return new Intent("android.settings.NOTIFICATION_HISTORY")
                 .setPackage("com.android.settings")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -41,14 +53,12 @@ public final class NotificationHistorySupport {
         Class<?> params = loader.loadClass("androidx.constraintlayout.widget.ConstraintLayout$LayoutParams");
 
         Field bell = header.getDeclaredField("settingsButton");
-        Field activityStarter = header.getDeclaredField("activityStarter");
         if (!ViewGroup.class.isAssignableFrom(header)
                 || !ViewGroup.MarginLayoutParams.class.isAssignableFrom(params)
                 || !bell.getType().isAssignableFrom(ImageButton.class)) {
             throw new NoSuchFieldException("Unexpected notification header or button type");
         }
         bell.setAccessible(true);
-        activityStarter.setAccessible(true);
 
         Method blurManager = header.getDeclaredMethod("getViewBlurManager");
         blurManager.setAccessible(true);
@@ -56,9 +66,7 @@ public final class NotificationHistorySupport {
                 header.getDeclaredMethod("onInit"),
                 header.getDeclaredMethod("refreshSettingsButtonBackground"),
                 header.getDeclaredMethod("updateClickAbilities"),
-                bell, activityStarter,
-                activityStarter.getType().getMethod("postStartActivityDismissingKeyguard", Intent.class, int.class),
-                blurManager,
+                bell, blurManager,
                 blurManager.getReturnType().getMethod("releaseBlurProxyForView", View.class, boolean.class,
                         String.class),
                 params.getConstructor(int.class, int.class),
@@ -66,11 +74,34 @@ public final class NotificationHistorySupport {
                 params.getField("topToTop"));
     }
 
-    record Header(Method init, Method refreshBackground, Method updateClickAbilities, Field bell,
-            Field activityStarter, Method openActivity, Method blurManager, Method releaseBlur,
-            Constructor<?> layoutParams, Field endToStart, Field topToTop) {
+    static History resolveHistory(Class<?> header) throws ReflectiveOperationException {
+        Field activityStarter = header.getDeclaredField("activityStarter");
+        activityStarter.setAccessible(true);
+        var openActivity = activityStarter.getType().getMethod("postStartActivityDismissingKeyguard",
+                Intent.class, int.class);
+        return new History(activityStarter, openActivity);
     }
 
-    private NotificationHistorySupport() {
+    static Method resolveActiveAppsDialog(ClassLoader loader) throws ReflectiveOperationException {
+        var showDialog = loader.loadClass(ACTIVE_APPS_DIALOG).getDeclaredMethod("showDialog", View.class);
+        showDialog.setAccessible(true);
+        return showDialog;
+    }
+
+    record Header(Method init, Method refreshBackground, Method updateClickAbilities, Field bell,
+            Method blurManager, Method releaseBlur, Constructor<?> layoutParams, Field endToStart,
+            Field topToTop) {
+    }
+
+    record History(Field activityStarter, Method openActivity) {
+        void open(View header) throws ReflectiveOperationException {
+            Object starter = activityStarter.get(header);
+            if (starter != null) {
+                openActivity.invoke(starter, historyIntent(), 0);
+            }
+        }
+    }
+
+    private NotificationTraySupport() {
     }
 }
