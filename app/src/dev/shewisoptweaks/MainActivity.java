@@ -282,7 +282,7 @@ public final class MainActivity extends Activity {
     private void addLockScreenSection() {
         var card = settingsCard("Capsule Killer");
         addSystemUiSwitch(card, "Swipe down to expand notifications", LockScreenSettings.KEY,
-                "Prevents entirely notifications from hiding in a small capsule at the bottom when swiping down on the lockscreen, and restores the epxand behavior. A System UI scope in Vector required.",
+                "Prevents entirely notifications from hiding in a small capsule at the bottom when swiping down on the lockscreen, and restores the epxand behavior. System UI scope in Vector required.",
                 SystemUiSettings.Mod.PILL_KILLER);
     }
 
@@ -292,6 +292,11 @@ public final class MainActivity extends Activity {
                 SystemUiSettings.KEEP_LOCKSCREEN_NOTIFICATIONS_KEY,
                 "System UI scope in Vector required.",
                 SystemUiSettings.Mod.NOTIFICATIONS);
+        addSystemUiSwitch(card, "Add notification history shortcut",
+                SystemUiSettings.NOTIFICATION_HISTORY_SHORTCUT_KEY,
+                "Adds a button beside the notification settings bell in the split notifications tray. "
+                        + "System UI scope in Vector required.",
+                SystemUiSettings.Mod.NOTIFICATION_HISTORY);
     }
 
     private void addActiveAppsSection() {

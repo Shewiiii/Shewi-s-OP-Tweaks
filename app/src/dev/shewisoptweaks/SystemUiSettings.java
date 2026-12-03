@@ -10,18 +10,24 @@ import android.view.View;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
+import dev.shewisoptweaks.notifications.NotificationHistorySupport;
+
 public final class SystemUiSettings {
     public static final String ACTIVE_APPS_KEY = "shewi_op_tweaks_split_active_apps";
 
     public static final String KEEP_LOCKSCREEN_NOTIFICATIONS_KEY =
             "shewi_op_tweaks_keep_lockscreen_notifications";
 
+    public static final String NOTIFICATION_HISTORY_SHORTCUT_KEY =
+            "shewi_op_tweaks_notification_history_shortcut";
+
     private static final String SYSTEM_UI = "com.android.systemui";
 
     public enum Mod {
         PILL_KILLER,
         ACTIVE_APPS,
-        NOTIFICATIONS
+        NOTIFICATIONS,
+        NOTIFICATION_HISTORY
     }
 
     public static boolean supportsBasicSystemUi(ApplicationInfo app) {
@@ -40,6 +46,9 @@ public final class SystemUiSettings {
             }
             Context systemUi = context.createPackageContext(
                     SYSTEM_UI, Context.CONTEXT_INCLUDE_CODE | Context.CONTEXT_IGNORE_SECURITY);
+            if (mod == Mod.NOTIFICATION_HISTORY && !NotificationHistorySupport.hasEntryPoint(systemUi)) {
+                return false;
+            }
             return structuralSupport(systemUi.getClassLoader(), mod);
         } catch (PackageManager.NameNotFoundException | SecurityException failure) {
             return false;
@@ -61,6 +70,7 @@ public final class SystemUiSettings {
                 case NOTIFICATIONS -> lockscreenPostedBeforeLockCheck(loader).getReturnType()
                         == boolean.class && lockscreenNotificationVisibility(loader).getReturnType()
                         == boolean.class;
+                case NOTIFICATION_HISTORY -> NotificationHistorySupport.hasHeader(loader);
             };
         } catch (ReflectiveOperationException | LinkageError failure) {
             return false;
