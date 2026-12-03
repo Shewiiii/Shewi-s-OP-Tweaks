@@ -19,7 +19,7 @@ public final class FramerateCommand {
     public static void main(String[] args) {
         try {
             if (android.os.Process.myUid() != 1000 || args.length != 2) {
-                throw new IOException("The Magisk refresh worker must run as the Android system user.");
+                throw new IOException("The refresh worker must run as the Android system user.");
             }
             run(Float.parseFloat(args[0]), Path.of(args[1]));
         } catch (Exception failure) {

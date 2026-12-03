@@ -303,7 +303,7 @@ public final class MainActivity extends Activity {
 
     private void addFramerateSection() {
         var card = settingsCard("Framerate Unlocker");
-        int rate = MagiskRefreshModule.supportedRate(this);
+        int rate = RefreshModule.supportedRate(this);
         String label = rate > 0 ? "Unlock " + rate + "Hz system-wide" : "Unlock maximum refresh rate system-wide";
         String description = rate > 0
                 ? "Seamlessly unlocks framerate while preserving native LTPO. Reboot required to patch AppSwitchBoost."
@@ -347,7 +347,7 @@ public final class MainActivity extends Activity {
         titleLayout.bottomMargin = dp(12);
         panel.addView(title, titleLayout);
 
-        var worker = patchRow(panel, "Magisk worker");
+        var worker = patchRow(panel, "Refresh worker");
         var mvt = patchRow(panel, "MVT Patch");
         var transitions = patchRow(panel, "AppSwitchBoost overwrite");
         var recents = patchRow(panel, "LauncherBooster overwrite");
@@ -361,13 +361,13 @@ public final class MainActivity extends Activity {
         window.setLayout(Math.min(dp(420), getResources().getDisplayMetrics().widthPixels - dp(32)), -2);
 
         new Thread(() -> {
-            MagiskRefreshModule.PatchStatus status;
+            RefreshModule.PatchStatus status;
             try {
-                status = MagiskRefreshModule.patchStatus(this);
+                status = RefreshModule.patchStatus(this);
             } catch (Exception failure) {
                 Log.w("FramerateUnlocker", "Could not read the active patches", failure);
-                var fail = MagiskRefreshModule.PatchState.FAIL;
-                status = new MagiskRefreshModule.PatchStatus(fail, fail, fail, fail);
+                var fail = RefreshModule.PatchState.FAIL;
+                status = new RefreshModule.PatchStatus(fail, fail, fail, fail);
             }
             var result = status;
             runOnUiThread(() -> {
@@ -378,7 +378,7 @@ public final class MainActivity extends Activity {
                     showPatchState(recents, result.recents());
                 }
             });
-        }, "magisk-active-patches").start();
+        }, "refresh-active-patches").start();
     }
 
     private TextView patchRow(LinearLayout panel, String label) {
@@ -394,11 +394,11 @@ public final class MainActivity extends Activity {
         var badgeLayout = new LinearLayout.LayoutParams(-2, -2);
         badgeLayout.setMarginStart(dp(8));
         row.addView(badge, badgeLayout);
-        showPatchState(badge, MagiskRefreshModule.PatchState.PENDING);
+        showPatchState(badge, RefreshModule.PatchState.PENDING);
         return badge;
     }
 
-    private void showPatchState(TextView badge, MagiskRefreshModule.PatchState state) {
+    private void showPatchState(TextView badge, RefreshModule.PatchState state) {
         boolean darkSurface = Color.luminance(container) < 0.4f;
         int light = switch (state) {
             case OK -> 0xffc7ecc2;
@@ -454,20 +454,20 @@ public final class MainActivity extends Activity {
             return;
         }
 
-        int rate = MagiskRefreshModule.supportedRate(this);
+        int rate = RefreshModule.supportedRate(this);
         refreshUnlockBusy = true;
         framerateToggle.setEnabled(false);
         new Thread(() -> {
             try {
                 String action = target == null ? "status" : target ? "enable" : "disable";
-                boolean enabled = MagiskRefreshModule.request(this, action, rate);
+                boolean enabled = RefreshModule.request(this, action, rate);
                 runOnUiThread(() -> finishRefreshUnlock(enabled, null));
             } catch (Exception failure) {
-                Log.w("FramerateUnlocker", "Could not update the Magisk refresh worker", failure);
+                Log.w("FramerateUnlocker", "Could not update the refresh worker", failure);
                 runOnUiThread(() -> finishRefreshUnlock(refreshUnlockEnabled,
                         target == null ? null : message(failure)));
             }
-        }, "magisk-refresh-module").start();
+        }, "refresh-module").start();
     }
 
     private void finishRefreshUnlock(boolean enabled, String notice) {
@@ -478,7 +478,7 @@ public final class MainActivity extends Activity {
         refreshUnlockBusy = false;
         refreshUnlockEnabled = enabled;
         framerateToggle.setChecked(enabled);
-        framerateToggle.setEnabled(MagiskRefreshModule.supportedRate(this) > 0);
+        framerateToggle.setEnabled(RefreshModule.supportedRate(this) > 0);
         if (notice != null) {
             Toast.makeText(this, notice, Toast.LENGTH_LONG).show();
         }
@@ -509,7 +509,7 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refreshOverlaySwitch();
-        if (MagiskRefreshModule.supportedRate(this) > 0) {
+        if (RefreshModule.supportedRate(this) > 0) {
             updateRefreshUnlock(null);
         }
         if (!editorDirty && !paletteApplying) {

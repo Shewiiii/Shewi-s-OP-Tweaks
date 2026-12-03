@@ -21,17 +21,16 @@ import java.util.zip.ZipOutputStream;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-public final class MagiskRefreshModule {
-    // Reuse the module ID so Magisk replaces older XML-based installs at the next
-    // boot
+public final class RefreshModule {
+    // Keep the module ID so the root manager can replace older installs at boot
     private static final String ID = "shewi_native_refresh_test";
     private static final int MODULE_VERSION = 13;
-    private static final Path MAGISK = Path.of("/data/adb");
-    private static final Path ACTIVE = MAGISK.resolve("modules").resolve(ID);
-    private static final Path PENDING = MAGISK.resolve("modules_update").resolve(ID);
+    private static final Path ADB_DIR = Path.of("/data/adb");
+    private static final Path ACTIVE = ADB_DIR.resolve("modules").resolve(ID);
+    private static final Path PENDING = ADB_DIR.resolve("modules_update").resolve(ID);
     private static final File SINK = new File("/dev/null");
     private static final Path RUNTIME = Path.of("/data/local/shewi-op-refresh");
-    private static final Path RUN_LOCK = MAGISK.resolve("shewi_op_refresh_run.lock");
+    private static final Path RUN_LOCK = ADB_DIR.resolve("shewi_op_refresh_run.lock");
 
     static final String RECENTS_VERIFIED = "shewi_op_tweaks_recents_verified";
 
@@ -65,21 +64,22 @@ public final class MagiskRefreshModule {
     }
 
     static boolean request(Context context, String action, int rate) throws IOException, InterruptedException {
-        String output = RootPalette.runCommand(RootPalette.appProcessCommand(context, MagiskRefreshModule.class,
+        String output = RootPalette.runCommand(RootPalette.appProcessCommand(context, RefreshModule.class,
                 action, context.getApplicationInfo().sourceDir, Integer.toString(rate)));
         return switch (output) {
             case "disabled" -> false;
             case "enabled" -> true;
-            default -> throw new IOException("Could not read the Magisk refresh module state.");
+            default -> throw new IOException("Could not read the refresh module state.");
         };
     }
 
     public static void main(String[] args) {
         try {
-            if (Process.myUid() != 0 || args.length != 3 || !Files.isDirectory(MAGISK.resolve("modules"))) {
-                throw new IOException("Framerate Unlocker requires Magisk root.");
+            if (Process.myUid() != 0 || args.length != 3) {
+                throw new IOException("Framerate Unlocker requires root access.");
             }
-            try (var file = FileChannel.open(MAGISK.resolve(ID + ".lock"),
+            var manager = RefreshModuleManager.detect();
+            try (var file = FileChannel.open(ADB_DIR.resolve(ID + ".lock"),
                     StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
                     var ignored = file.lock()) {
                 switch (args[0]) {
@@ -88,12 +88,12 @@ public final class MagiskRefreshModule {
                         Path selected = module();
                         if (enabled(selected) && Files.readAllLines(selected.resolve("module.prop"))
                                 .contains("versionCode=12") && Integer.parseInt(args[2]) > 120) {
-                            enable(Path.of(args[1]), Integer.parseInt(args[2]));
+                            enable(manager, Path.of(args[1]), Integer.parseInt(args[2]));
                         } else {
                             System.out.println(enabled(selected) ? "enabled" : "disabled");
                         }
                     }
-                    case "enable" -> enable(Path.of(args[1]), Integer.parseInt(args[2]));
+                    case "enable" -> enable(manager, Path.of(args[1]), Integer.parseInt(args[2]));
                     case "disable" -> {
                         disable();
                         System.out.println("disabled");
@@ -108,7 +108,7 @@ public final class MagiskRefreshModule {
     }
 
     static PatchStatus patchStatus(Context context) throws IOException, InterruptedException {
-        String output = RootPalette.runCommand(RootPalette.appProcessCommand(context, MagiskRefreshModule.class,
+        String output = RootPalette.runCommand(RootPalette.appProcessCommand(context, RefreshModule.class,
                 "patches", context.getApplicationInfo().sourceDir, "0"));
         String[] parts = output.split(" ");
         if (parts.length != 4) {
@@ -208,14 +208,15 @@ public final class MagiskRefreshModule {
                 .redirectErrorStream(true).start();
         try {
             if (!stop.waitFor(30, TimeUnit.SECONDS) || stop.exitValue() != 0) {
-                throw new IOException("Could not stop the Magisk refresh worker.");
+                throw new IOException("Could not stop the refresh worker.");
             }
         } finally {
             stop.destroy();
         }
     }
 
-    private static void enable(Path apk, int rate) throws IOException, InterruptedException {
+    private static void enable(RefreshModuleManager manager, Path apk, int rate)
+            throws IOException, InterruptedException {
         if (rate <= 120) {
             throw new IOException("No supported display mode above 120 Hz was found.");
         }
@@ -223,11 +224,11 @@ public final class MagiskRefreshModule {
         boolean replacing = !current(module)
                 || !Files.readString(module.resolve("rate")).strip().equals(Integer.toString(rate));
         if (replacing) {
-            install(apk, rate);
+            install(manager, apk, rate);
             module = module();
         }
         if (!current(module)) {
-            throw new IOException("Magisk could not stage the refresh module.");
+            throw new IOException(manager.label() + " could not stage the refresh module.");
         }
 
         for (Path own : List.of(PENDING, ACTIVE)) {
@@ -261,11 +262,11 @@ public final class MagiskRefreshModule {
                 .redirectError(SINK).start();
         try {
             if (!test.waitFor(2, TimeUnit.SECONDS)) {
-                throw new IOException("Could not check the Magisk refresh worker.");
+                throw new IOException("Could not check the refresh worker.");
             }
             int result = test.exitValue();
             if (result > 1) {
-                throw new IOException("Could not check the Magisk refresh worker.");
+                throw new IOException("Could not check the refresh worker.");
             }
             return result == 1;
         } finally {
@@ -298,19 +299,20 @@ public final class MagiskRefreshModule {
             }
             Thread.sleep(150);
         }
-        throw new IOException("The Magisk refresh worker did not become ready.");
+        throw new IOException("The refresh worker did not become ready.");
     }
 
-    private static void install(Path apk, int rate) throws IOException, InterruptedException {
-        Path archive = Files.createTempFile(MAGISK, ID, ".zip");
+    private static void install(RefreshModuleManager manager, Path apk, int rate)
+            throws IOException, InterruptedException {
+        Path archive = Files.createTempFile(ADB_DIR, ID, ".zip");
         try {
             writeModule(archive, apk, rate);
-            var installer = new ProcessBuilder("magisk", "--install-module", archive.toString())
+            var installer = new ProcessBuilder(manager.installCommand(archive))
                     .redirectOutput(SINK)
                     .redirectError(SINK).start();
             try {
                 if (!installer.waitFor(50, TimeUnit.SECONDS) || installer.exitValue() != 0) {
-                    throw new IOException("Magisk could not stage the refresh module.");
+                    throw new IOException(manager.label() + " could not stage the refresh module.");
                 }
             } finally {
                 installer.destroy();
@@ -354,7 +356,7 @@ public final class MagiskRefreshModule {
     private static byte[] asset(ZipFile apk, String name) throws IOException {
         ZipEntry entry = apk.getEntry("assets/" + name);
         if (entry == null) {
-            throw new IOException("The Magisk refresh script is missing from the APK.");
+            throw new IOException("The refresh script is missing from the APK.");
         }
         try (var input = apk.getInputStream(entry)) {
             return new String(input.readAllBytes(), UTF_8).replace("\r\n", "\n").getBytes(UTF_8);
@@ -367,6 +369,6 @@ public final class MagiskRefreshModule {
         zip.closeEntry();
     }
 
-    private MagiskRefreshModule() {
+    private RefreshModule() {
     }
 }

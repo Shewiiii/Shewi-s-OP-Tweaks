@@ -67,14 +67,14 @@ public final class LauncherRefreshHook implements IXposedHookLoadPackage {
                             hook.setResult(true);
                             if (!verified) {
                                 verified = true;
-                                report(app, MagiskRefreshModule.PatchState.OK);
+                                report(app, RefreshModule.PatchState.OK);
                                 XposedBridge.log(TAG + ": Launcher refresh cap suppressed");
                             }
                         }
                     } catch (ReflectiveOperationException | RuntimeException failure) {
                         if (!verified && !failed) {
                             failed = true;
-                            report(app, MagiskRefreshModule.PatchState.FAIL);
+                            report(app, RefreshModule.PatchState.FAIL);
                             XposedBridge.log(TAG + ": Could not check the active refresh request: " + failure);
                         }
                     }
@@ -86,11 +86,11 @@ public final class LauncherRefreshHook implements IXposedHookLoadPackage {
         }
     }
 
-    private static void report(android.content.Context context, MagiskRefreshModule.PatchState state) {
+    private static void report(android.content.Context context, RefreshModule.PatchState state) {
         try {
             var resolver = context.getContentResolver();
             int boot = Settings.Global.getInt(resolver, Settings.Global.BOOT_COUNT, -1);
-            Settings.Secure.putString(resolver, MagiskRefreshModule.RECENTS_VERIFIED,
+            Settings.Secure.putString(resolver, RefreshModule.RECENTS_VERIFIED,
                     boot + ":" + android.os.Process.myPid() + ":" + state);
         } catch (RuntimeException failure) {
             XposedBridge.log(TAG + ": Could not save the Recents patch status: " + failure);
