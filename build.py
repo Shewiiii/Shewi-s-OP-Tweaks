@@ -165,6 +165,7 @@ def build_apk(sdk: Path, work: Path) -> Path:
         )
         classpath = os.pathsep.join(map(str, (test_classes, classes)))
         run("java", "-classpath", classpath, "dev.shewisoptweaks.PaletteColorsTest")
+        run("java", "-classpath", classpath, "dev.shewisoptweaks.SnapKeyTapsTest")
         run("java", "-classpath", classpath, "dev.shewisoptweaks.RefreshModuleManagerTest")
         run("java", "-classpath", classpath, "dev.shewisoptweaks.PanelIdleCapabilitiesTest", work)
         run(

@@ -3,5 +3,6 @@
     <string-array name="xposed_scope">
         <item>com.android.systemui</item>
         <item>com.android.launcher</item>
+        <item>system</item>
     </string-array>
 </resources>

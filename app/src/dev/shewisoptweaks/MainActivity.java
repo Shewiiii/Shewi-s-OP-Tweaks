@@ -3,11 +3,13 @@ package dev.shewisoptweaks;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.ActivityNotFoundException;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.content.res.ColorStateList;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.ColorSpace;
@@ -35,9 +37,12 @@ import android.view.ViewOutlineProvider;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ListAdapter;
+import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Switch;
@@ -59,8 +64,20 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_REFRESH_RATE_OVERLAY = 2;
     private static final int SAMPLE_SIZE = 320;
     private static final int SECTION_TITLE_BOTTOM_DP = 16;
+    private static final int SNAP_KEY_ACTION_CANCEL_GAP_DP = 16;
+    private static final int SNAP_KEY_APP_ICON_SIZE_DP = 44;
+    private static final int SNAP_KEY_APP_ROW_HEIGHT_DP = Math.max(60, SNAP_KEY_APP_ICON_SIZE_DP + 16);
     private static final String EDITOR_COLORS = "editorColors";
     private static final String[] LABELS = { "Primary", "Secondary", "Tertiary" };
+    private static final ViewOutlineProvider ROUND_ICON_OUTLINE = new ViewOutlineProvider() {
+        @Override
+        public void getOutline(View view, Outline outline) {
+            int diameter = Math.min(view.getWidth(), view.getHeight());
+            int left = (view.getWidth() - diameter) / 2;
+            int top = (view.getHeight() - diameter) / 2;
+            outline.setOval(left, top, left + diameter, top + diameter);
+        }
+    };
 
     private final EditText[] fields = new EditText[LABELS.length];
     private final View[] swatches = new View[LABELS.length];
@@ -85,6 +102,8 @@ public final class MainActivity extends Activity {
     private LinearLayout volumeSliderRow;
     private SeekBar volumeSlider;
     private TextView volumeStepLabel;
+    private SnapKeyControls snapKeyControls;
+    private boolean snapKeyBusy;
     private final SharedPreferences.OnSharedPreferenceChangeListener overlayListener = (preferences,
             key) -> refreshOverlaySwitch();
     private Button pinButton;
@@ -162,15 +181,7 @@ public final class MainActivity extends Activity {
         appIcon.setImageDrawable(getApplicationInfo().loadIcon(getPackageManager()));
         appIcon.setScaleType(ImageView.ScaleType.CENTER_CROP);
         appIcon.setClipToOutline(true);
-        appIcon.setOutlineProvider(new ViewOutlineProvider() {
-            @Override
-            public void getOutline(View view, Outline outline) {
-                int diameter = Math.min(view.getWidth(), view.getHeight());
-                int left = (view.getWidth() - diameter) / 2;
-                int top = (view.getHeight() - diameter) / 2;
-                outline.setOval(left, top, left + diameter, top + diameter);
-            }
-        });
+        appIcon.setOutlineProvider(ROUND_ICON_OUTLINE);
         appIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         var iconLayout = new LinearLayout.LayoutParams(dp(40), dp(40));
         iconLayout.setMarginEnd(dp(12));
@@ -229,6 +240,7 @@ public final class MainActivity extends Activity {
         addShelfSection();
         addFramerateSection();
         addVolumeSection();
+        addSnapKeySection();
         addCreditFooter();
         showShelfMode(ShelfSettings.currentMode(getContentResolver()));
     }
@@ -367,8 +379,8 @@ public final class MainActivity extends Activity {
         card.addView(volumeSliderRow);
         card.addView(text("Reboot to apply.", 14, supporting));
 
-        volumeWarning.setOnClickListener(view ->
-                updateVolumeMod(new VolumeModule.State(volumeWarning.isChecked(), volumeState.steps())));
+        volumeWarning.setOnClickListener(
+                view -> updateVolumeMod(new VolumeModule.State(volumeWarning.isChecked(), volumeState.steps())));
         volumeSteps.setOnClickListener(view -> updateVolumeMod(new VolumeModule.State(
                 volumeState.bypassWarning(), volumeSteps.isChecked() ? rememberedVolumeSteps() : 0)));
         volumeSlider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -462,6 +474,208 @@ public final class MainActivity extends Activity {
         if (error != null) {
             Toast.makeText(this, error, Toast.LENGTH_LONG).show();
         }
+    }
+
+    private void addSnapKeySection() {
+        if (!ColorOsAccent.hasOplusConfiguration()) {
+            return;
+        }
+
+        var card = settingsCard("Custom Snap Key");
+        var toggle = settingsSwitch("Customize Snap Key presses");
+        card.addView(toggle);
+        card.addView(text(
+                "Holding the key still uses your system shortcut. System Framework scope in Vector required. Reboot to apply.",
+                14, supporting));
+
+        var options = column();
+        var single = addSnapKeyRow(options, "Single press", () -> chooseSnapAction(false));
+        var doublePress = addSnapKeyRow(options, "Double press", () -> chooseSnapAction(true));
+        card.addView(options);
+        snapKeyControls = new SnapKeyControls(toggle, options, single, doublePress);
+        toggle.setOnClickListener(view -> {
+            var current = SnapKeySettings.read(this);
+            updateSnapKey(new SnapKeySettings.Config(toggle.isChecked(), current.single(), current.doublePress()));
+        });
+        refreshSnapKey();
+    }
+
+    private record SnapKeyControls(Switch toggle, LinearLayout options, TextView single, TextView doublePress) {
+    }
+
+    private TextView addSnapKeyRow(LinearLayout options, String label, Runnable click) {
+        var row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        var layout = new LinearLayout.LayoutParams(-1, -2);
+        layout.topMargin = dp(8);
+        options.addView(row, layout);
+        row.addView(text(label, 14, foreground), new LinearLayout.LayoutParams(0, -2, 1));
+        var action = text("", 14, primary);
+        action.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        action.setMinHeight(dp(48));
+        action.setPaddingRelative(dp(8), 0, dp(8), 0);
+        action.setFocusable(true);
+        action.setOnClickListener(view -> click.run());
+        row.addView(action, new LinearLayout.LayoutParams(0, -2, 1));
+        return action;
+    }
+
+    private void refreshSnapKey() {
+        var controls = snapKeyControls;
+        var state = SnapKeySettings.read(this);
+        controls.toggle().setChecked(state.enabled());
+        controls.toggle().setEnabled(!snapKeyBusy);
+        controls.options().setVisibility(state.enabled() ? View.VISIBLE : View.GONE);
+        updateSnapKeyAction(controls.single(), "Single press", state.single());
+        updateSnapKeyAction(controls.doublePress(), "Double press", state.doublePress());
+    }
+
+    private void updateSnapKeyAction(TextView value, String gesture, SnapKeySettings.Action action) {
+        String title = action.type().label;
+        if (action.component() != null) {
+            try {
+                var packages = getPackageManager();
+                title = packages.getActivityInfo(action.component(), 0).loadLabel(packages).toString();
+            } catch (PackageManager.NameNotFoundException failure) {
+                title = "App unavailable";
+            }
+        }
+        value.setText(title);
+        value.setContentDescription(gesture + ", " + title);
+        value.setEnabled(!snapKeyBusy);
+    }
+
+    private void chooseSnapAction(boolean doublePress) {
+        String title = doublePress ? "Double press" : "Single press";
+        var types = SnapKeySettings.Type.values();
+        var labels = new String[types.length];
+        for (int i = 0; i < types.length; i++) {
+            labels[i] = types[i].label;
+        }
+        var choices = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, labels);
+        showSnapKeyChoices(title, choices, false, index -> {
+            var type = types[index];
+            if (type == SnapKeySettings.Type.APP) {
+                chooseSnapApp(doublePress);
+            } else {
+                saveSnapAction(doublePress, new SnapKeySettings.Action(type, null));
+            }
+        });
+    }
+
+    private void chooseSnapApp(boolean doublePress) {
+        var packages = getPackageManager();
+        var launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        var apps = new ArrayList<>(packages.queryIntentActivities(launcher, 0));
+        apps.sort(new ResolveInfo.DisplayNameComparator(packages));
+        var choices = new ArrayAdapter<>(this, android.R.layout.activity_list_item, android.R.id.text1, apps) {
+            @Override
+            public View getView(int position, View recycled, ViewGroup parent) {
+                View row = super.getView(position, recycled, parent);
+                var icon = row.<ImageView>findViewById(android.R.id.icon);
+                var label = row.<TextView>findViewById(android.R.id.text1);
+                if (recycled == null) {
+                    row.setMinimumHeight(dp(SNAP_KEY_APP_ROW_HEIGHT_DP));
+                    if (row instanceof LinearLayout entry) {
+                        entry.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                    }
+                    if (label.getLayoutParams() instanceof LinearLayout.LayoutParams labelLayout) {
+                        labelLayout.gravity = Gravity.CENTER_VERTICAL;
+                        label.setLayoutParams(labelLayout);
+                    }
+                    int size = dp(SNAP_KEY_APP_ICON_SIZE_DP);
+                    var layout = icon.getLayoutParams();
+                    layout.width = size;
+                    layout.height = size;
+                    icon.setLayoutParams(layout);
+                    icon.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                    icon.setOutlineProvider(ROUND_ICON_OUTLINE);
+                    icon.setClipToOutline(true);
+                }
+
+                ResolveInfo app = getItem(position);
+                icon.setImageDrawable(app.loadIcon(packages));
+                label.setText(app.loadLabel(packages));
+                return row;
+            }
+        };
+        showSnapKeyChoices("Open an app", choices, true, index -> {
+            var app = apps.get(index).activityInfo;
+            saveSnapAction(doublePress, new SnapKeySettings.Action(SnapKeySettings.Type.APP,
+                    new ComponentName(app.packageName, app.name)));
+        });
+    }
+
+    private void showSnapKeyChoices(String title, ListAdapter choices, boolean appPicker,
+            java.util.function.IntConsumer select) {
+        var dialog = new Dialog(this);
+        var panel = column();
+        panel.setPadding(dp(20), dp(20), dp(20), dp(16));
+        var heading = text(title, 22, foreground);
+        heading.setAccessibilityHeading(true);
+        panel.addView(heading);
+
+        var list = new ListView(this);
+        list.setAdapter(choices);
+        list.setDivider(null);
+        list.setDividerHeight(0);
+        list.setOnItemClickListener((parent, view, index, id) -> {
+            dialog.dismiss();
+            select.accept(index);
+        });
+        var display = getResources().getDisplayMetrics();
+        var listLayout = new LinearLayout.LayoutParams(-1, -2);
+        var cancel = styledButton("Cancel", dialog::dismiss, false);
+        if (appPicker) {
+            int maxListHeight = Math.max(dp(SNAP_KEY_APP_ROW_HEIGHT_DP),
+                    Math.min(display.heightPixels * 7 / 10, display.heightPixels - dp(144)));
+            listLayout.height = Math.min(dp(SNAP_KEY_APP_ROW_HEIGHT_DP * Math.max(1, choices.getCount()) + 8),
+                    maxListHeight);
+        } else {
+            // Let the action list measure its rows and shrink if the dialog has less room
+            listLayout.weight = 1f;
+            var cancelLayout = (LinearLayout.LayoutParams) cancel.getLayoutParams();
+            cancelLayout.topMargin = dp(SNAP_KEY_ACTION_CANCEL_GAP_DP);
+        }
+        listLayout.topMargin = dp(8);
+        panel.addView(list, listLayout);
+        panel.addView(cancel);
+
+        dialog.setContentView(panel);
+        dialog.show();
+        var window = dialog.getWindow();
+        window.setBackgroundDrawable(shape(container, 28));
+        window.setLayout(Math.min(dp(appPicker ? 480 : 420), display.widthPixels - dp(32)), -2);
+    }
+
+    private void saveSnapAction(boolean doublePress, SnapKeySettings.Action action) {
+        var current = SnapKeySettings.read(this);
+        updateSnapKey(new SnapKeySettings.Config(current.enabled(),
+                doublePress ? current.single() : action, doublePress ? action : current.doublePress()));
+    }
+
+    private void updateSnapKey(SnapKeySettings.Config target) {
+        snapKeyBusy = true;
+        refreshSnapKey();
+        new Thread(() -> {
+            String error = null;
+            try {
+                SnapKeySettings.write(this, target);
+            } catch (IOException | InterruptedException failure) {
+                error = message(failure);
+            }
+            String result = error;
+            runOnUiThread(() -> {
+                if (isDestroyed()) {
+                    return;
+                }
+                snapKeyBusy = false;
+                refreshSnapKey();
+                if (result != null) {
+                    Toast.makeText(this, result, Toast.LENGTH_LONG).show();
+                }
+            });
+        }, "snap-key-setting").start();
     }
 
     private void showActivePatches() {

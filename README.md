@@ -38,6 +38,10 @@ This is a personnal project and may not have a broad compatibility. The app does
 
     It does not solve the poor frame pacing on 50FPS videos, but this is not caused by the unlocker. Forcing max refresh rate would help to mitigate this issue (not planned feature though).
 
+- **Volume Mod**: Disable high volume warning and custom volume steps, from 16 (default) to 30.
+
+- **Custom Snap Key**: Bind Snap Key's single press and double press to anything you want. Holding the key stll uses your system's shortcut. 
+
 ## Screenshots
 
 <p align="center">

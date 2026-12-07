@@ -11,6 +11,10 @@
         <package android:name="dev.androidmaterialyou" />
         <package android:name="com.android.systemui" />
         <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
             <action android:name="android.settings.NOTIFICATION_HISTORY" />
         </intent>
     </queries>
