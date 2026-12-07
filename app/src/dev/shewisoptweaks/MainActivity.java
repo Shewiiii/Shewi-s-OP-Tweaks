@@ -29,6 +29,7 @@ import android.text.style.ClickableSpan;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewOutlineProvider;
 import android.view.ViewGroup;
@@ -38,6 +39,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -76,6 +78,13 @@ public final class MainActivity extends Activity {
     private boolean refreshUnlockEnabled;
     private boolean refreshUnlockBusy;
     private Switch refreshRateOverlay;
+    private VolumeModule.State volumeState;
+    private boolean volumeBusy;
+    private Switch volumeWarning;
+    private Switch volumeSteps;
+    private LinearLayout volumeSliderRow;
+    private SeekBar volumeSlider;
+    private TextView volumeStepLabel;
     private final SharedPreferences.OnSharedPreferenceChangeListener overlayListener = (preferences,
             key) -> refreshOverlaySwitch();
     private Button pinButton;
@@ -219,6 +228,7 @@ public final class MainActivity extends Activity {
         addActiveAppsSection();
         addShelfSection();
         addFramerateSection();
+        addVolumeSection();
         addCreditFooter();
         showShelfMode(ShelfSettings.currentMode(getContentResolver()));
     }
@@ -334,6 +344,123 @@ public final class MainActivity extends Activity {
             card.addView(text("Shows the panel's actual refresh rate. Android's native overlay can stay at "
                     + "max refresh rate even when LTPO lowers the panel rate. "
                     + "~ marks the Android display mode when the panel rate is not available.", 14, supporting));
+        }
+    }
+
+    private void addVolumeSection() {
+        var card = settingsCard("Volume Mod");
+        volumeWarning = settingsSwitch("Disable high volume warning");
+        volumeSteps = settingsSwitch("Custom volume steps");
+        card.addView(volumeWarning);
+        card.addView(text("Reboot to apply.", 14, supporting));
+        card.addView(volumeSteps);
+
+        volumeSliderRow = column();
+        volumeStepLabel = text("", 14, supporting);
+        volumeSliderRow.addView(volumeStepLabel);
+
+        volumeSlider = new VolumeStepSlider(this, primary, outline);
+        volumeSlider.setMin(VolumeModule.MIN_STEPS);
+        volumeSlider.setMax(VolumeModule.MAX_STEPS);
+        volumeSlider.setContentDescription("Media volume steps");
+        volumeSliderRow.addView(volumeSlider, new LinearLayout.LayoutParams(-1, dp(48)));
+        card.addView(volumeSliderRow);
+        card.addView(text("Reboot to apply.", 14, supporting));
+
+        volumeWarning.setOnClickListener(view ->
+                updateVolumeMod(new VolumeModule.State(volumeWarning.isChecked(), volumeState.steps())));
+        volumeSteps.setOnClickListener(view -> updateVolumeMod(new VolumeModule.State(
+                volumeState.bypassWarning(), volumeSteps.isChecked() ? rememberedVolumeSteps() : 0)));
+        volumeSlider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            private boolean dragging;
+
+            @Override
+            public void onProgressChanged(SeekBar slider, int steps, boolean fromUser) {
+                volumeStepLabel.setText(steps + " media volume steps");
+                if (fromUser) {
+                    slider.performHapticFeedback(HapticFeedbackConstants.SEGMENT_FREQUENT_TICK);
+                    if (!dragging) {
+                        changeVolumeSteps(steps);
+                    }
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar slider) {
+                dragging = true;
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar slider) {
+                dragging = false;
+                changeVolumeSteps(slider.getProgress());
+            }
+        });
+
+        refreshVolumeSection();
+        if (volumeState == null && !volumeBusy) {
+            updateVolumeMod(null);
+        }
+    }
+
+    private int rememberedVolumeSteps() {
+        int steps = drafts.getInt("mediaVolumeSteps", VolumeModule.DEFAULT_STEPS);
+        return Math.max(VolumeModule.MIN_STEPS, Math.min(steps, VolumeModule.MAX_STEPS));
+    }
+
+    private void changeVolumeSteps(int steps) {
+        if (volumeState != null && volumeState.steps() != 0 && volumeState.steps() != steps) {
+            updateVolumeMod(new VolumeModule.State(volumeState.bypassWarning(), steps));
+        }
+    }
+
+    private void refreshVolumeSection() {
+        boolean available = volumeState != null && !volumeBusy;
+        boolean custom = volumeState != null && volumeState.steps() != 0;
+        volumeWarning.setChecked(volumeState != null && volumeState.bypassWarning());
+        volumeSteps.setChecked(custom);
+        volumeSliderRow.setVisibility(custom ? View.VISIBLE : View.GONE);
+        if (custom) {
+            volumeSlider.setProgress(volumeState.steps());
+            volumeStepLabel.setText(volumeState.steps() + " media volume steps");
+        }
+        volumeWarning.setEnabled(available);
+        volumeSteps.setEnabled(available);
+        volumeSlider.setEnabled(available);
+    }
+
+    private void updateVolumeMod(VolumeModule.State target) {
+        if (volumeBusy) {
+            return;
+        }
+        volumeBusy = true;
+        volumeWarning.setEnabled(false);
+        volumeSteps.setEnabled(false);
+        volumeSlider.setEnabled(false);
+
+        new Thread(() -> {
+            try {
+                var state = VolumeModule.request(this, target);
+                runOnUiThread(() -> finishVolumeUpdate(state, null));
+            } catch (Exception failure) {
+                Log.w("VolumeMod", "Could not apply volume settings", failure);
+                runOnUiThread(() -> finishVolumeUpdate(volumeState, target == null ? null : message(failure)));
+            }
+        }, "volume-module").start();
+    }
+
+    private void finishVolumeUpdate(VolumeModule.State state, String error) {
+        if (isDestroyed()) {
+            return;
+        }
+        volumeBusy = false;
+        volumeState = state;
+        if (state != null && state.steps() != 0) {
+            drafts.edit().putInt("mediaVolumeSteps", state.steps()).apply();
+        }
+        refreshVolumeSection();
+        if (error != null) {
+            Toast.makeText(this, error, Toast.LENGTH_LONG).show();
         }
     }
 

@@ -307,16 +307,7 @@ public final class RefreshModule {
         Path archive = Files.createTempFile(ADB_DIR, ID, ".zip");
         try {
             writeModule(archive, apk, rate);
-            var installer = new ProcessBuilder(manager.installCommand(archive))
-                    .redirectOutput(SINK)
-                    .redirectError(SINK).start();
-            try {
-                if (!installer.waitFor(50, TimeUnit.SECONDS) || installer.exitValue() != 0) {
-                    throw new IOException(manager.label() + " could not stage the refresh module.");
-                }
-            } finally {
-                installer.destroy();
-            }
+            manager.install(archive, "the refresh module");
         } finally {
             Files.deleteIfExists(archive);
         }

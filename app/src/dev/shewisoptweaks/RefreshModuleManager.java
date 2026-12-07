@@ -32,7 +32,7 @@ enum RefreshModuleManager {
         boolean kernelSu = kernelSuVersion.lines().anyMatch(line -> line.matches("Kernel Version: [1-9][0-9]*"));
 
         if (magisk && kernelSu) {
-            throw new IOException("Magisk and KernelSU are both active. Use one root manager for the refresh module.");
+            throw new IOException("Magisk and KernelSU are both active. Use one root manager for the module.");
         }
         if (magisk) {
             return MAGISK;
@@ -40,7 +40,7 @@ enum RefreshModuleManager {
         if (kernelSu) {
             return KERNEL_SU;
         }
-        throw new IOException("Framerate Unlocker requires active Magisk, KernelSU or KernelSU Next.");
+        throw new IOException("This tweak requires active Magisk, KernelSU or KernelSU Next.");
     }
 
     List<String> installCommand(Path archive) {
@@ -48,6 +48,19 @@ enum RefreshModuleManager {
             case MAGISK -> List.of("magisk", "--install-module", archive.toString());
             case KERNEL_SU -> List.of(KSUD, "module", "install", archive.toString());
         };
+    }
+
+    void install(Path archive, String module) throws IOException, InterruptedException {
+        var installer = new ProcessBuilder(installCommand(archive))
+                .redirectOutput(new File("/dev/null"))
+                .redirectError(new File("/dev/null")).start();
+        try {
+            if (!installer.waitFor(50, TimeUnit.SECONDS) || installer.exitValue() != 0) {
+                throw new IOException(label() + " could not stage " + module + ".");
+            }
+        } finally {
+            installer.destroy();
+        }
     }
 
     private static String probe(String... command) throws IOException, InterruptedException {
